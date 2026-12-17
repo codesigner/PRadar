@@ -136,6 +136,14 @@ final class Inbox: ObservableObject {
     var error: String { Forge.allCases.compactMap { f in problems[f].map { f.name + " · " + $0 } }.joined(separator: "\n") }
     var present: () -> Void = {}
     @Published var alerts = false
+    var pinChanged: () -> Void = {}
+    @Published var needsWindowAccess = false
+    @Published var pinned = UserDefaults.standard.bool(forKey: "drawerPinned") {
+        didSet {
+            UserDefaults.standard.set(pinned, forKey: "drawerPinned")
+            if oldValue != pinned { pinChanged() }
+        }
+    }
     let drawerHidden = PassthroughSubject<Void, Never>()
     @Published var showCurrent = 0
     @Published var edgeEnabled = UserDefaults.standard.object(forKey: "edgeEnabled") as? Bool ?? true
@@ -563,10 +571,26 @@ struct Panel: View {
                 Button { inbox.notifications(request: true) } label: {
                     Image(systemName: inbox.alerts ? "bell.fill" : "bell.slash")
                 }.help(inbox.alerts ? tr("Notification settings") : tr("Enable desktop notifications"))
-                Button(action: dismiss) { Image(systemName: "chevron.left.2") }.help(tr("Hide sidebar (Esc)"))
+                Button { inbox.pinned.toggle() } label: {
+                    Image(systemName: inbox.pinned ? "pin.fill" : "pin")
+                        .foregroundStyle(inbox.pinned ? Color.accentColor : Color.primary)
+                }.help(inbox.pinned ? tr("Unpin sidebar") : tr("Pin sidebar"))
+                    .accessibilityLabel(inbox.pinned ? tr("Unpin sidebar") : tr("Pin sidebar"))
+                if !inbox.pinned {
+                    Button(action: dismiss) { Image(systemName: "chevron.left.2") }.help(tr("Hide sidebar (Esc)"))
+                }
                 Button { inbox.refresh(manual: true) } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(inbox.busy).help(tr("Refresh"))
             }.buttonStyle(.borderless).padding(.bottom, 15)
+            if inbox.pinned && inbox.needsWindowAccess {
+                HStack(spacing: 8) {
+                    Text(tr("Allow Accessibility access to move windows beside PRadar."))
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(tr("Allow access")) { WindowRoom.requestAccess() }
+                        .controlSize(.small)
+                }.padding(.bottom, 10)
+            }
             if inbox.showAccounts {
                 AccountView(inbox: inbox).disabled(inbox.preparing)
                 if inbox.data != nil && inbox.authorizing == nil {
@@ -676,6 +700,15 @@ final class ResizeHandle: NSView {
 
 final class DrawerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 48,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           let editor = firstResponder as? NSTextView, !editor.hasMarkedText(),
+           let field = editor.delegate as? NSTextField,
+           let form = field.delegate as? LoginFields.Coordinator,
+           form.move(from: field, by: event.modifierFlags.contains(.shift) ? -1 : 1) { return }
+        super.sendEvent(event)
+    }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            let editor = firstResponder as? NSTextView {
@@ -728,6 +761,50 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
                        backing: .buffered, defer: false)
     let surface = NSVisualEffectView()
     let resizeHandle = ResizeHandle()
+    private let room = WindowRoom()
+    private var layoutTimer: Timer?
+    private var dragMonitor: Any?
+    private var dragged = false
+
+    private func updateWindowSpace() {
+        guard expanded && inbox.pinned, let screen = window.screen, let primary = NSScreen.screens.first else { return }
+        let trusted = AXIsProcessTrusted()
+        if inbox.needsWindowAccess != !trusted { inbox.needsWindowAccess = !trusted }
+        guard trusted else { return }
+        room.update(SidebarSpace(screen: screen.frame, visible: screen.visibleFrame,
+                                 sidebar: window.frame, primaryTop: primary.frame.maxY))
+    }
+
+    private func configurePin() {
+        layoutTimer?.invalidate()
+        layoutTimer = nil
+        if let dragMonitor { NSEvent.removeMonitor(dragMonitor); self.dragMonitor = nil }
+        guard inbox.pinned else {
+            inbox.needsWindowAccess = false
+            room.stop()
+            return
+        }
+        if let screen = window.screen, window.frame.width > widthLimit(screen) { show(focus: false) }
+        updateWindowSpace()
+        dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self, !self.inbox.needsWindowAccess else { return }
+            switch event.type {
+            case .leftMouseDown:
+                self.dragged = false
+                if let top = NSScreen.screens.first?.frame.maxY {
+                    let point = NSEvent.mouseLocation
+                    self.room.beginDrag(at: CGPoint(x: point.x, y: top - point.y))
+                }
+            case .leftMouseDragged: self.dragged = true
+            case .leftMouseUp: self.room.endDrag(moved: self.dragged)
+            default: break
+            }
+        }
+        layoutTimer = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] _ in
+            self?.updateWindowSpace()
+        }
+        layoutTimer?.tolerance = 0.1
+    }
     var preferredWidth: CGFloat {
         (UserDefaults.standard.object(forKey: "drawerWidth") as? Double) ?? ResizeHandle.defaultWidth
     }
@@ -736,9 +813,13 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         resizeHandle.frame = NSRect(x: surface.bounds.width - 12, y: 16, width: 12,
                                     height: max(0, surface.bounds.height - 32))
     }
+    private func widthLimit(_ screen: NSScreen) -> CGFloat {
+        let available = screen.visibleFrame.width - 16
+        return inbox.pinned ? min(available, max(360, available - 220)) : available
+    }
     func resizeDrawer(_ width: CGFloat) {
         guard expanded, let screen = window.screen else { return }
-        let newWidth = min(max(360, width.rounded()), screen.visibleFrame.width - 16)
+        let newWidth = min(max(360, width.rounded()), widthLimit(screen))
         guard newWidth != window.frame.width else { return }
         var rect = window.frame
         rect.size.width = newWidth
@@ -804,7 +885,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         } as Any)
         #endif
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53, self?.expanded == true { self?.hide(); return nil }
+            if event.keyCode == 53, self?.expanded == true, self?.inbox.pinned == false { self?.hide(); return nil }
             return event
         } as Any)
         Trackpad.shared.onGesture = { [weak self] action in self?.handle(action) }
@@ -816,7 +897,11 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         if !Forge.allCases.contains(where: { $0.linked }) {
             inbox.managing = true
             show()
+        } else if inbox.pinned {
+            show(focus: false)
         }
+        inbox.pinChanged = { [weak self] in self?.configurePin() }
+        if inbox.pinned { configurePin() }
         inbox.setEdge(inbox.edgeEnabled)
         if CommandLine.arguments.contains("--check-edge") {
             print("edge active", inbox.edgeEnabled && !inbox.unavailable)
@@ -833,31 +918,38 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         case .close: hide()
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { inbox.shutdown(); Trackpad.shared.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        layoutTimer?.invalidate()
+        room.stop(wait: true)
+        inbox.shutdown()
+        Trackpad.shared.stop()
+    }
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        if expanded { show() } else { placeGrip() }
+        if expanded { show(focus: false) } else { placeGrip() }
     }
     func placeGrip() {
         guard let frame = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
         grip.setFrame(NSRect(x: frame.minX, y: frame.midY - 32, width: 12, height: 64), display: true)
         grip.orderFrontRegardless()
     }
-    @objc func toggle() { if expanded { hide() } else { show() } }
-    func show() {
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+    @objc func toggle() { if expanded && !inbox.pinned { hide() } else { show() } }
+    func show(focus: Bool = true) {
+        let current = expanded && inbox.pinned ? window.screen : nil
+        guard let screen = current ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
         let frame = screen.visibleFrame.insetBy(dx: 8, dy: 8)
-        let width = min(max(360, preferredWidth), frame.width)
+        let width = min(max(360, preferredWidth), widthLimit(screen))
         let rect = NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height)
         grip.orderOut(nil)
         window.setFrame(rect, display: true)
         surface.frame = NSRect(x: expanded ? 0 : -width, y: 0, width: width, height: rect.height)
         layoutContent()
         expanded = true
-        window.makeKeyAndOrderFront(nil)
+        if focus { window.makeKeyAndOrderFront(nil) }
+        else if !window.isVisible { window.orderFrontRegardless() }
         animate(to: 0)
     }
     func hide() {
-        guard expanded else { return }
+        guard expanded, !inbox.pinned else { return }
         inbox.drawerHidden.send()
         expanded = false
         animate(to: -window.frame.width)

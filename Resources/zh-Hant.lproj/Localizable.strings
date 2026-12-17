@@ -108,3 +108,7 @@
 "Email verified. Wait for your authenticator to show a new code, then enter it within two minutes." = "電子郵件驗證成功。請等待驗證器更新，並在兩分鐘內輸入下一組驗證碼。";
 "New six-digit code" = "新的六位驗證碼";
 "Continue" = "繼續";
+"Pin sidebar" = "固定側邊欄";
+"Unpin sidebar" = "取消固定側邊欄";
+"Allow Accessibility access to move windows beside PRadar." = "允許「輔助使用」權限後，其他視窗會自動移到側邊欄右側。";
+"Allow access" = "前往授權";

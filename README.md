@@ -57,9 +57,12 @@ The file lives under `~/Library/Application Support/PRadar/Credentials/` (direct
 | --- | --- |
 | Open | Swipe right with two fingers from the left edge of the trackpad, click the menu bar count, or click or drag the left handle to the right. |
 | Close | Swipe left, press Esc, click the double chevron, or click outside the drawer. |
+| Pin | Click the pin in the header to keep PRadar beside a left-hand Dock. Click again to unpin. |
 | Resize | Drag the right edge. Double-click it to restore the default width. |
 | Stop syncing | Choose **Quit**. Closing the drawer keeps PRadar running. |
 | Start at login | Add PRadar to Login Items in System Settings. |
+
+When pinned, PRadar stays visible across clicks, gestures and restarts. Grant **System Settings → Privacy & Security → Accessibility** to let PRadar move and narrow standard windows on that display. Windows you drag manually keep their position until you unpin. Unpinning or quitting restores unchanged windows. Without permission the drawer floats above windows. Full-screen windows, dialogs and apps with minimum size limits may still overlap.
 
 PRadar remembers the drawer width and adjusts it for smaller displays. The right-edge gesture remains available for macOS Notification Center.
 

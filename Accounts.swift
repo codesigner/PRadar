@@ -473,6 +473,71 @@ struct ForgeIcon: View {
     }
 }
 
+// Keep the password form's key loop local to its three AppKit editors.
+// Once at either end, let macOS continue to the surrounding controls.
+struct LoginFields: NSViewRepresentable {
+    @Binding var username: String
+    @Binding var password: String
+    @Binding var otp: String
+    let submit: () -> Void
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        let fields: [NSTextField] = [NSTextField(), NSSecureTextField(), NSSecureTextField()]
+        var form: LoginFields
+        init(_ form: LoginFields) { self.form = form }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            if field === fields[0] { form.username = field.stringValue }
+            if field === fields[1] { form.password = field.stringValue }
+            if field === fields[2] { form.otp = field.stringValue }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard command == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText() else { return false }
+            if control === fields[0] { return move(from: fields[0], by: 1) }
+            form.submit()
+            return true
+        }
+
+        func move(from field: NSTextField, by step: Int) -> Bool {
+            guard let index = fields.firstIndex(where: { $0 === field }) else { return false }
+            let target = index + step
+            guard fields.indices.contains(target) else { return false }
+            fields[target].selectText(nil)
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        let labels = [tr("Gitea username or email"), tr("Password"), tr("Two-factor code (if enabled)")]
+        for (field, label) in zip(context.coordinator.fields, labels) {
+            field.placeholderString = label
+            field.setAccessibilityLabel(label)
+            field.bezelStyle = .roundedBezel
+            field.usesSingleLineMode = true
+            field.delegate = context.coordinator
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            stack.addArrangedSubview(field)
+            field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        return stack
+    }
+    func updateNSView(_ stack: NSStackView, context: Context) {
+        context.coordinator.form = self
+        for (field, value) in zip(context.coordinator.fields, [username, password, otp]) {
+            field.isEnabled = context.environment.isEnabled
+            if field.stringValue != value { field.stringValue = value }
+        }
+    }
+}
+
 struct AccountView: View {
     @ObservedObject var inbox: Inbox
     @State private var editingServer = Forge.gitea.host.isEmpty
@@ -480,7 +545,11 @@ struct AccountView: View {
     @State private var includePrivate = false
 
     @State private var showPasswordIssue = false
+    #if DRAWER_TEST
+    @State private var usePassword = ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] != nil
+    #else
     @State private var usePassword = false
+    #endif
     @State private var username = ""
     @State private var password = ""
     @State private var otp = ""
@@ -526,9 +595,8 @@ struct AccountView: View {
     }
     private var passwordForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField(tr("Gitea username or email"), text: $username)
-            SecureField(tr("Password"), text: $password).onSubmit { submitPassword() }
-            SecureField(tr("Two-factor code (if enabled)"), text: $otp).onSubmit { submitPassword() }
+            LoginFields(username: $username, password: $password, otp: $otp, submit: submitPassword)
+                .frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
             Text(tr("Creates a read-only PRadar token on Gitea. Your password and code are not saved."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let issue = credentials.issue, showPasswordIssue || !password.isEmpty || !otp.isEmpty {

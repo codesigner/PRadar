@@ -16,7 +16,7 @@ cp feed.py github_feed.py service.py "$app/Contents/Resources/"
 ./bundle-runtime.sh "$app/Contents/Resources/Runtime"
 swift icon.swift
 iconutil -c icns build/Review.iconset -o "$app/Contents/Resources/Review.icns"
-swiftc -target arm64-apple-macos13.0 main.swift Accounts.swift GiteaSetup.swift Swipe.swift Trackpad.swift -o "$app/Contents/MacOS/PRadar"
+swiftc -target arm64-apple-macos13.0 main.swift Accounts.swift GiteaSetup.swift WindowRoom.swift Swipe.swift Trackpad.swift -o "$app/Contents/MacOS/PRadar"
 codesign --force --sign "${SIGNING_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 rm -rf build/PRadar.app

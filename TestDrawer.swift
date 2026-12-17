@@ -90,7 +90,67 @@ extension Delegate {
         print("Vault migration, one startup read, authentication, rotation, opt-out, denial and sign-out passed")
     }
 
+    private func testPasswordTabOrder() {
+        func editors(_ view: NSView) -> [NSTextField] {
+            if let field = view as? NSTextField, field.isEditable { return [field] }
+            return view.subviews.flatMap(editors)
+        }
+        let fields = editors(surface)
+        guard let email = fields.first(where: { $0.placeholderString == tr("Gitea username or email") }),
+              let password = fields.first(where: { $0.placeholderString == tr("Password") }),
+              let code = fields.first(where: { $0.placeholderString == tr("Two-factor code (if enabled)") }) else {
+            print("Login editors missing"); exit(5)
+        }
+        precondition(password is NSSecureTextField && code is NSSecureTextField)
+        email.selectText(nil)
+        func tab(_ target: NSTextField, reverse: Bool = false) {
+            let key = reverse ? "\u{19}" : "\t"
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: reverse ? [.shift] : [],
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: key, charactersIgnoringModifiers: "\t",
+                                         isARepeat: false, keyCode: 48)!
+            window.sendEvent(event)
+            guard let editor = target.currentEditor(), editor === window.firstResponder else {
+                print("Tab missed", target.placeholderString ?? "field"); exit(6)
+            }
+        }
+        tab(password)
+        tab(code)
+        tab(password, reverse: true)
+        tab(email, reverse: true)
+        window.makeFirstResponder(nil)
+        print("Login Tab and Shift-Tab passed")
+    }
+
+    private func testSidebarSpace() {
+        let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        let visible = CGRect(x: 50, y: 0, width: 1550, height: 975)
+        let space = SidebarSpace(screen: screen, visible: visible,
+                                 sidebar: CGRect(x: 58, y: 8, width: 490, height: 959), primaryTop: 1000)
+        precondition(space.work.minY == 25 && space.left == 556)
+        precondition(space.adjusted(space.work) == CGRect(x: 556, y: 25, width: 1044, height: 975))
+        precondition(space.adjusted(CGRect(x: 70, y: 45, width: 600, height: 460)) ==
+                     CGRect(x: 556, y: 45, width: 600, height: 460))
+        precondition(space.adjusted(CGRect(x: 600, y: 45, width: 600, height: 460)) == nil)
+        precondition(space.adjusted(CGRect(x: -1200, y: 45, width: 1300, height: 460)) == nil)
+        let second = SidebarSpace(screen: screen.offsetBy(dx: -1600, dy: 100),
+                                  visible: visible.offsetBy(dx: -1600, dy: 100),
+                                  sidebar: CGRect(x: -1542, y: 108, width: 360, height: 959), primaryTop: 1000)
+        precondition(second.work.minY == -75 && second.adjusted(second.work)?.minX == -1174)
+        let shifted = space.adjusted(space.work)!
+        let record = WindowRoom.Placement(original: space.work, applied: shifted)
+        let moved = shifted.offsetBy(dx: -70, dy: 0)
+        precondition(record.restore(ifUnchanged: shifted) == space.work)
+        precondition(record.restore(ifUnchanged: moved) == nil)
+        precondition(WindowRoom.Placement.manuallyMoved(before: shifted, after: moved, dragged: true))
+        precondition(!WindowRoom.Placement.manuallyMoved(before: shifted, after: shifted, dragged: true))
+        precondition(!WindowRoom.Placement.manuallyMoved(before: shifted, after: moved, dragged: false))
+        print("Dock, resize, manual positioning, restore and multiple display geometry passed")
+    }
+
     func runDrawerTest() {
+        testSidebarSpace()
+        inbox.pinned = false
         let lang = Bundle.main.preferredLocalizations.first!
         if let expected = ProcessInfo.processInfo.environment["EXPECTED_LANG"] {
             precondition(lang == expected, "Expected \(expected), got \(lang)")
@@ -205,7 +265,22 @@ extension Delegate {
                   abs(self.window.frame.minX - screen.visibleFrame.minX - 8) < 1,
                   self.surface.frame.minX == 0 else { print("Open failed"); exit(1) }
             print("Left drawer visible", self.window.frame)
+            if ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] != nil {
+                self.testPasswordTabOrder()
+            }
             let origin = self.window.frame.minX
+            self.inbox.pinned = true
+            precondition(Inbox().pinned)
+            self.hide()
+            self.handle(.close)
+            self.window.cancelOperation(nil)
+            self.toggle()
+            self.applicationDidChangeScreenParameters(Notification(name: NSApplication.didChangeScreenParametersNotification))
+            precondition(self.expanded && self.window.isVisible && !self.grip.isVisible)
+            precondition(self.window.frame.minX == origin)
+            self.inbox.pinned = false
+            precondition(!Inbox().pinned)
+            print("Pinned drawer position, dismissal and persistence passed")
             let handle = self.resizeHandle
             func event(_ type: NSEvent.EventType, _ x: CGFloat, clicks: Int = 1) -> NSEvent {
                 NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 120), modifierFlags: [],
