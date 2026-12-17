@@ -17,6 +17,15 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+# Configure only the private image. Never mutate the general release app.
+if [[ -n "${PRADAR_GITEA_CLIENTS:-}" ]]; then
+    outfile="build/PRadar-$version-arm64-configured.dmg"
+    ditto "$app" "$work/PRadar.app"
+    app="$work/PRadar.app"
+    python3 packaging/configure.py "$PRADAR_GITEA_CLIENTS" "$app/Contents/Info.plist"
+    codesign --force --sign "${SIGNING_IDENTITY:--}" "$app"
+    codesign --verify --deep --strict "$app"
+fi
 # Build-only tools loaded directly from verified wheels, never installed globally.
 wheel() {
     local path="$1" sha="$2" file="build/tools/${1##*/}"

@@ -65,6 +65,7 @@ final class Inbox: ObservableObject {
     @Published var codes: [Forge:String] = [:]
     @Published var authorizing: Forge?
     @Published var managing = false
+    @Published var needsClient = false
     @Published var workers: [Forge:Worker] = [:]
     @Published var done = Set<String>()
     var snapshots: [Forge:Snapshot] = [:]
@@ -193,12 +194,12 @@ final class Inbox: ObservableObject {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["review-inbox"])
         }
     }
-    func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil) {
+    func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil) {
         guard authorizing == nil, !forge.host.isEmpty else { return }
         cancel(forge)
         authorizing = forge
         managing = true
-        start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken)
+        start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken, clientID: clientID)
     }
     func refresh(manual: Bool = false) {
         guard !preparing, !locked else { return }
@@ -211,10 +212,11 @@ final class Inbox: ObservableObject {
             start(f, login: false, includePrivate: false)
         }
     }
-    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil) {
+    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil) {
         let session = login ? nil : sessions.session(f)
         guard login || session != nil else { pauseStorage(f, LoginError.file); return }
         let worker = Worker(f)
+        worker.suppliedClientID = clientID
         worker.personalToken = personalToken
         workers[f] = worker
         problems[f] = nil
@@ -246,6 +248,14 @@ final class Inbox: ObservableObject {
             do { try sessions.save(session, for: forge) } catch {
                 cancel(forge); pauseStorage(forge, error); return
             }
+            if forge == .gitea {
+                needsClient = false
+                if let id = workers[forge]?.suppliedClientID, session["client_id"] as? String == id {
+                    var clients = UserDefaults.standard.dictionary(forKey: "giteaClientIDs") as? [String:String] ?? [:]
+                    clients[forge.host] = id
+                    UserDefaults.standard.set(clients, forKey: "giteaClientIDs")
+                }
+            }
             storageMessage = nil
             names[forge] = session["username"] as? String
             codes[forge] = nil
@@ -264,14 +274,19 @@ final class Inbox: ObservableObject {
            snapshot.account.hasPrefix(forge.host + "-") {
             apply(snapshot)
         } else {
-            problems[forge] = problem(message["failure"] as? String ?? "network")
+            let failure = message["failure"] as? String ?? "network"
+            if wasLogin && forge == .gitea && failure == "discovery" {
+                needsClient = true
+                problems[forge] = nil
+            } else {
+                problems[forge] = problem(failure)
+            }
         }
         if wasLogin { present() }
     }
     func problem(_ code: String) -> String {
         switch code {
         case "token": return tr("Check the Gitea token and its permissions.")
-        case "discovery": return tr("This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced.")
         case "client": return tr("Browser sign-in is unavailable in this build.")
         case "auth": return tr("Authorization expired or declined. Sign in again.")
         case "access": return tr("Check repository and organization access.")

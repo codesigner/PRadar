@@ -72,7 +72,6 @@
 "Personal access token" = "Personal access token";
 "Sign in with token" = "Sign in with token";
 "Check the Gitea token and its permissions." = "Check the Gitea token and its permissions.";
-"This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced.";
 "Handled by approval" = "Handled by approval";
 "Local file · unencrypted" = "Local file · unencrypted";
 "Cannot access the local token file. Check its permissions." = "Cannot access the local token file. Check its permissions.";
@@ -81,3 +80,5 @@
 "Sign in again to save new tokens locally." = "Sign in again to save new tokens locally.";
 "Could not change token protection. Your previous storage setting is unchanged." = "Could not change token protection. Your previous storage setting is unchanged.";
 "One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again." = "One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.";
+"Enter the public PRadar client ID for this server. Never paste a client secret." = "Enter the public PRadar client ID for this server. Never paste a client secret.";
+"Continue in browser" = "Continue in browser";

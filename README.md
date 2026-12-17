@@ -123,7 +123,17 @@ Register PRadar as a public OAuth application on the Gitea instance with the red
 
 The file must be accessible without authentication or redirects. PRadar reads only the client ID, never an alternative authorization URL. Discovery runs when you choose browser sign-in, unless the client ID is already configured in the build or preferences.
 
-If you cannot publish the file, an administrator can provision `~/Library/Application Support/PRadar/oauth-clients.json` on each Mac. For example, `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` applies only to that exact host and port. It does not prefill a server. When the endpoint returns 404, PRadar checks this local mapping. If neither is configured, use **Advanced** for token sign-in. Keep passwords, tokens, and client secrets out of both files.
+If you cannot publish the file, an administrator can provision `~/Library/Application Support/PRadar/oauth-clients.json` on each Mac. For example, `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` applies only to that exact host and port. It does not prefill a server. When the endpoint returns 404, PRadar checks this local mapping. Keep passwords, tokens, and client secrets out of both files.
+
+If discovery is unavailable, paste the public PRadar **Client ID** from your administrator into the sign-in form. PRadar remembers it for that host and port after successful authorization. Use **Advanced** to change the ID or sign in with a token.
+
+For a private installer that works on a clean Mac, run the following after building the standard app. Supply a JSON object mapping hostnames (including any nonstandard port) to public Gitea client UUIDs. Keep this file outside the repository.
+
+```sh
+PRADAR_GITEA_CLIENTS=/path/to/oauth-clients.json ./package-dmg.sh
+```
+
+The separate `-configured.dmg` matches the entered server by SHA-256 digest and leaves the server field blank. Recipients can inspect the public IDs and guess hostnames from the digests. Distribute this image privately. The standard app and DMG remain unchanged.
 
 ### Source and credits
 

@@ -106,6 +106,16 @@ class LoginTests(unittest.TestCase):
             s.authorize(dict(login=True, personal_token="mock", host=s.GITHUB), self.fail)
         request.assert_not_called()
 
+    @patch("service.gitea_client_id")
+    @patch("service.gitea_login", return_value={"access_token": "mock"})
+    @patch("service.request", return_value=(USER, {}))
+    def test_configured_gitea_skips_discovery(self, request, login, discover):
+        messages = []
+        s.authorize(dict(host=GITEA, login=True, client_id="configured-id"), messages.append)
+        discover.assert_not_called()
+        self.assertEqual(login.call_args.args[:2], (GITEA, "configured-id"))
+        self.assertEqual(messages[0]["session"]["client_id"], "configured-id")
+
     @patch("service.request")
     def test_gitea_pkce(self, request):
         request.side_effect = [({"access_token":"oauth", "refresh_token":"refresh", "expires_in":3600}, {}), (USER, {})]

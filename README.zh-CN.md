@@ -123,7 +123,17 @@ build/test-swipe
 
 该文件应允许匿名访问且不重定向。PRadar 只读取客户端标识，授权地址始终指向输入的站点。用户选择浏览器登录时才查询配置。如果构建或偏好设置中已有对应标识，则直接使用。
 
-如果无法发布此文件，管理员也可在每台 Mac 上配置 `~/Library/Application Support/PRadar/oauth-clients.json`。例如 `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` 仅匹配对应的域名和端口，不会预填服务器。站点返回 404 时，PRadar 会查找本机映射。如果两处都没有配置，仍可从「高级选项」使用令牌登录。两个文件都不要包含密码、令牌或 Client Secret。
+如果无法发布此文件，管理员也可在每台 Mac 上配置 `~/Library/Application Support/PRadar/oauth-clients.json`。例如 `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` 仅匹配对应的域名和端口，不会预填服务器。站点返回 404 时，PRadar 会查找本机映射。两个文件都不要包含密码、令牌或 Client Secret。
+
+自动发现不可用时，可在登录页粘贴管理员提供的 PRadar 公开 **Client ID**。授权成功后，应用按域名和端口记住这个 ID。在「高级选项」中可更换 ID 或改用个人令牌登录。
+
+如需面向特定服务器的专用安装包，先构建通用版，再执行以下命令。JSON 文件使用域名（含非标准端口）作为键，以 Gitea 公开客户端 UUID 作为值，保存在仓库外。
+
+```sh
+PRADAR_GITEA_CLIENTS=/path/to/oauth-clients.json ./package-dmg.sh
+```
+
+单独生成的 `-configured.dmg` 使用 SHA-256 摘要匹配输入的服务器，不预填域名。接收者能看到公开 ID，也可能通过猜测域名匹配摘要。请仅在内部分享此包。通用版应用及 DMG 保持不变。
 
 ### 源码与致谢
 

@@ -72,7 +72,6 @@
 "Personal access token" = "个人访问令牌";
 "Sign in with token" = "使用令牌登录";
 "Check the Gitea token and its permissions." = "请检查 Gitea 令牌及其权限。";
-"This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "此服务器没有提供 PRadar 浏览器登录配置。请联系服务器管理员，或在「高级选项」中使用令牌。";
 "Handled by approval" = "批准时已处理";
 "Local file · unencrypted" = "本地文件 · 未加密";
 "Cannot access the local token file. Check its permissions." = "无法访问本地令牌文件，请检查文件权限。";
@@ -81,3 +80,5 @@
 "Sign in again to save new tokens locally." = "请重新登录以在本地保存新令牌。";
 "Could not change token protection. Your previous storage setting is unchanged." = "切换失败，已保留原来的凭据存储方式。";
 "One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again." = "两个账号共用一把密钥。关闭保护后，令牌将以明文保存。启动时若拒绝授权，需重新登录。";
+"Enter the public PRadar client ID for this server. Never paste a client secret." = "请输入该服务器上 PRadar 的公开 Client ID，可向管理员索取。请勿粘贴 Client Secret。";
+"Continue in browser" = "在浏览器中继续";

@@ -34,10 +34,22 @@ enum Forge: String, CaseIterable, Identifiable {
         let suffix = url.port.map { $0 == 443 ? "" : ":\($0)" } ?? ""
         return domain.lowercased() + suffix == host
     }
+    static func configuredID(_ server: String, clients: [String:String]) -> String? {
+        guard let host = Self.server(server) else { return nil }
+        let digest = SHA256.hash(data: Data(host.utf8)).map { String(format: "%02x", $0) }.joined()
+        return clients[digest]
+    }
+    static func publicID(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UUID(uuidString: value) != nil else { return nil }
+        return value
+    }
     var clientID: String {
         if self == .gitea {
             guard !host.isEmpty else { return "" }
             if let local = UserDefaults.standard.dictionary(forKey: "giteaClientIDs")?[host] as? String { return local }
+            if let clients = Bundle.main.object(forInfoDictionaryKey: "GiteaPublicClients") as? [String:String],
+               let id = Self.configuredID(host, clients: clients) { return id }
             guard host == Self.preset else { return "" }
         }
         return (Bundle.main.object(forInfoDictionaryKey: name + "ClientID") as? String ?? "")
@@ -367,12 +379,13 @@ final class Worker {
     let process = Process()
     let forge: Forge
     let id = UUID()
+    var suppliedClientID: String?
     var personalToken: String?
     init(_ forge: Forge) { self.forge = forge }
     func stop() { if process.isRunning { process.terminate() } }
 
     func run(login: Bool, includePrivate: Bool, session: SessionCache.Session?, result: @escaping ([String:Any]) -> Void) throws {
-        var config: [String:Any] = ["host": forge.host, "client_id": forge.clientID,
+        var config: [String:Any] = ["host": forge.host, "client_id": suppliedClientID ?? forge.clientID,
                                     "login": login, "private": includePrivate]
         if let personalToken { config["personal_token"] = personalToken; self.personalToken = nil }
         if !login {
@@ -437,10 +450,13 @@ struct AccountView: View {
 
     @State private var token = ""
     @State private var advanced = false
+    @State private var clientInput = ""
     private func selectServer(browser: Bool) {
         guard let server = Forge.server(serverInput), inbox.authorizing == nil else { return }
         UserDefaults.standard.set(server, forKey: "giteaHost")
         serverInput = server
+        clientInput = ""
+        inbox.needsClient = false
         token = ""
         inbox.problems[.gitea] = nil
         advanced = !browser
@@ -483,13 +499,34 @@ struct AccountView: View {
         token = ""
         inbox.connect(.gitea, false, personalToken: value)
     }
+    private var browserSetup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Enter the public PRadar client ID for this server. Never paste a client secret."))
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+            TextField("OAuth Client ID", text: $clientInput)
+                .textFieldStyle(.roundedBorder).onSubmit { submitClient() }
+            Button(tr("Continue in browser"), action: submitClient)
+                .buttonStyle(.borderedProminent)
+                .disabled(Forge.publicID(clientInput) == nil || inbox.authorizing != nil)
+        }
+    }
+    private func submitClient() {
+        guard let id = Forge.publicID(clientInput), inbox.authorizing == nil else { return }
+        inbox.connect(.gitea, false, clientID: id)
+    }
     private var giteaLogin: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button(tr("Sign in with Gitea")) {
-                token = ""
-                inbox.connect(.gitea, false)
-            }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
+            if inbox.needsClient {
+                browserSetup
+            } else {
+                Button(tr("Sign in with Gitea")) {
+                    token = ""
+                    inbox.connect(.gitea, false)
+                }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
+            }
             DisclosureGroup(tr("Advanced"), isExpanded: $advanced) {
+                if !inbox.needsClient { browserSetup.padding(.top, 6) }
+                Divider().padding(.vertical, 4)
                 tokenForm.padding(.top, 6)
             }
         }

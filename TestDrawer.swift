@@ -107,6 +107,16 @@ extension Delegate {
         UserDefaults.standard.set("git.example.org", forKey: "giteaHost")
         precondition(Forge.gitea.accepts(URL(string: "https://git.example.org/o/r")!))
         precondition(!Forge.gitea.accepts(URL(string: "https://git.example.org:3000/o/r")!))
+        let id = UUID().uuidString
+        let clients = ["6eaf460465771ff2d06a1d7090e56ece885906f6cad7a8c87fe28c6eb305aebd": id]
+        precondition(Forge.configuredID("https://Git.Example.org:443/", clients: clients) == id)
+        precondition(Forge.configuredID("git.example.org:3000", clients: clients) == nil)
+        precondition(Forge.configuredID("other.example.org", clients: clients) == nil)
+        precondition(Forge.publicID("  " + id + " ") == id && Forge.publicID("invalid") == nil)
+        let setup = Inbox()
+        setup.authorizing = .gitea
+        setup.receive(["failure": "discovery"], from: .gitea)
+        precondition(setup.needsClient && setup.problems[.gitea] == nil && setup.authorizing == nil)
         try! testSessionCache()
         let model = Inbox()
         let pr = RosterPR(id: "pr", repo: "o/r", title: "Example", author: "bob", url: "https://git.example.org/o/r/pulls/1",
