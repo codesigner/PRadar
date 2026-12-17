@@ -39,7 +39,7 @@ Only pending events count toward the badge. Two events on one PR count as two. O
 
 **Apple silicon · macOS 13 or later** · The app includes Python and runs without Homebrew or a Git CLI.
 
-1. **Install PRadar.** This repository has no published release yet. [Build from source](#build-and-test) or use a trusted build of the DMG. Open the disk image, drag PRadar into Applications, then launch it from there. The default build is ad hoc signed and has no Apple notarization. macOS may block first launch.
+1. **Install PRadar.** Download the Apple silicon DMG from the [latest release](https://github.com/codesigner/PRadar/releases/latest) or [build from source](#build-and-test). Open the disk image, drag PRadar into Applications, then launch it from there. The default build is ad hoc signed and has no Apple notarization. macOS may block first launch.
 2. **Connect an account.** For GitHub, copy the device code and confirm it in your browser. For Gitea, enter your HTTPS server and choose browser or password sign-in. Use the account button to add the other platform.
 3. **Open a pending event.** Click the owl in the menu bar or swipe in from the left. Switch between **All**, **GitHub** and **Gitea** to filter both queues. The menu bar and notifications always cover both accounts.
 
@@ -137,7 +137,7 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.6.0-arm64.dmg`.
+The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.0.0-arm64.dmg`.
 
 `./package-dmg.sh` can repackage the built app. It uses the bundled interpreter and two checksum-pinned build tools, `ds_store` and `mac_alias`, to position Finder icons and the background. These tools stay in the build cache.
 

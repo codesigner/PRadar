@@ -39,7 +39,7 @@
 
 **Apple 芯片 · macOS 13 或更高版本**。应用已内置 Python，运行时无需安装 Homebrew、GitHub CLI 或 Gitea CLI。
 
-1. **安装 PRadar。** 仓库暂未发布 Release。可以[从源码构建](#构建与测试)，或使用来自可信来源的 DMG。打开磁盘映像，将 PRadar 拖入「应用程序」文件夹，再从那里启动。默认构建采用临时签名，尚未经过 Apple 公证，macOS 可能会拦截首次启动。
+1. **安装 PRadar。** 从[最新版本](https://github.com/codesigner/PRadar/releases/latest)下载 Apple 芯片版 DMG，或[从源码构建](#构建与测试)。打开磁盘映像，将 PRadar 拖入「应用程序」文件夹，再从那里启动。默认构建采用临时签名，尚未经过 Apple 公证，macOS 可能会拦截首次启动。
 2. **连接账号。** GitHub 用户复制设备码，在浏览器中确认授权。Gitea 用户输入 HTTPS 服务器域名，选择浏览器授权或密码登录。点击右上角账号按钮，可再连接另一个平台。
 3. **查看第一条待办。** 点击菜单栏猫头鹰，或从触控板左边缘双指右滑。切换「全部」「GitHub」「Gitea」可同时筛选两个队列，菜单栏和通知仍汇总两个平台。
 
@@ -137,7 +137,7 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.6.0-arm64.dmg`。
+首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.0.0-arm64.dmg`。
 
 可运行 `./package-dmg.sh` 重新打包已构建的应用。脚本用内置解释器和经过校验的 `ds_store`、`mac_alias` 设置 Finder 图标位置和安装背景。这两个工具仅保存在构建缓存中。
 
