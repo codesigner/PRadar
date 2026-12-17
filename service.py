@@ -220,8 +220,19 @@ def password_login(host, credentials):
                 raise RuntimeError("password_disabled")
             result = json.load(response)
     except HTTPError as error:
+        if error.code in (400, 401, 403):
+            # Map known diagnostics without displaying or logging response bodies.
+            detail = error.read(4096).lower() if error.fp else b""
+            if b"otp" in detail or b"two-factor" in detail:
+                raise RuntimeError("otp") from None
+            if b"scope" in detail:
+                raise RuntimeError("scope") from None
         if error.code == 401:
             raise RuntimeError("credentials") from None
+        if error.code == 404:
+            raise RuntimeError("password_endpoint") from None
+        if 300 <= error.code < 400:
+            raise RuntimeError("password_redirect") from None
         if error.code == 429:
             raise RuntimeError("rate") from None
         raise RuntimeError("password_disabled") from None

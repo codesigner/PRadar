@@ -1,3 +1,4 @@
+import io
 import base64
 import hashlib
 import json
@@ -47,13 +48,21 @@ class LoginTests(unittest.TestCase):
     @patch("service.build_opener")
     def test_password_rejected_without_retries_or_redirects(self, opener):
         post = opener.return_value.open
-        for status, failure in [(401, "credentials"), (403, "password_disabled"), (307, "password_disabled"), (429, "rate")]:
+        for status, failure in [(401, "credentials"), (403, "password_disabled"), (307, "password_redirect"), (404, "password_endpoint"), (429, "rate")]:
             post.reset_mock()
             post.side_effect = HTTPError("https://git.example.org", status, "", {}, None)
             with self.assertRaisesRegex(RuntimeError, failure):
                 s.authorize(dict(host=GITEA, login=True, credentials=dict(username="alice", password="test")), self.fail)
             post.assert_called_once()
             self.assertFalse(post.call_args.args[0].has_header("X-gitea-otp"))
+
+    @patch("service.build_opener")
+    def test_password_diagnostics(self, opener):
+        for code, message, reason in [(401, b"invalid provided OTP", "otp"),
+                                      (400, b"invalid access token scope provided", "scope")]:
+            opener.return_value.open.side_effect = HTTPError("https://git.example.org", code, "", {}, io.BytesIO(message))
+            with self.assertRaisesRegex(RuntimeError, "^" + reason + "$"):
+                s.authorize(dict(host=GITEA, login=True, credentials=dict(username="alice", password="test")), self.fail)
 
     @patch("service.build_opener")
     def test_password_input_and_platform_validation(self, opener):

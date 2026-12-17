@@ -305,6 +305,10 @@ final class Inbox: ObservableObject {
     }
     func problem(_ code: String) -> String {
         switch code {
+        case "otp": return tr("Gitea requires a valid two-factor code. Enter a fresh six-digit code.")
+        case "scope": return tr("This Gitea instance rejected the requested read-only permissions. Try browser sign-in.")
+        case "password_endpoint": return tr("Gitea could not find the user or token endpoint (404). Check the server and username.")
+        case "password_redirect": return tr("The server redirected password sign-in. Check the hostname or use browser sign-in for SSO.")
         case "credentials": return tr("Check your Gitea username, password and two-factor code.")
         case "password_disabled": return tr("Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced.")
         case "token": return tr("Check the Gitea token and its permissions.")

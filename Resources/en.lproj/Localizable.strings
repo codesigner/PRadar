@@ -96,3 +96,13 @@
 "Sign in with password" = "Sign in with password";
 "Check your Gitea username, password and two-factor code." = "Check your Gitea username, password and two-factor code.";
 "Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced." = "Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced.";
+"Enter the Gitea server hostname without a page path." = "Enter the Gitea server hostname without a page path.";
+"Enter your Gitea username." = "Enter your Gitea username.";
+"Enter the username from your Gitea profile instead of your email address." = "Enter the username from your Gitea profile instead of your email address.";
+"Check the username on your Gitea profile." = "Check the username on your Gitea profile.";
+"Enter your password." = "Enter your password.";
+"Use a six-digit code or leave this empty if two-factor authentication is off." = "Use a six-digit code or leave this empty if two-factor authentication is off.";
+"Gitea requires a valid two-factor code. Enter a fresh six-digit code." = "Gitea requires a valid two-factor code. Enter a fresh six-digit code.";
+"This Gitea instance rejected the requested read-only permissions. Try browser sign-in." = "This Gitea instance rejected the requested read-only permissions. Try browser sign-in.";
+"Gitea could not find the user or token endpoint (404). Check the server and username." = "Gitea could not find the user or token endpoint (404). Check the server and username.";
+"The server redirected password sign-in. Check the hostname or use browser sign-in for SSO." = "The server redirected password sign-in. Check the hostname or use browser sign-in for SSO.";

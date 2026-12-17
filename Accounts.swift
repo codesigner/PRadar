@@ -366,11 +366,27 @@ struct GiteaCredentials {
     let password: String
     let otp: String
 
-    var valid: Bool {
-        !host.isEmpty && !password.isEmpty && ![".", ".."].contains(username)
-            && username.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) != nil
-            && (otp.isEmpty || otp.range(of: "^[0-9]{6}$", options: .regularExpression) != nil)
+    init(host: String, username: String, password: String, otp: String) {
+        self.host = host
+        self.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.password = password
+        self.otp = otp.filter { !$0.isWhitespace }
     }
+
+    var issue: String? {
+        if host.isEmpty { return tr("Enter the Gitea server hostname without a page path.") }
+        if username.isEmpty { return tr("Enter your Gitea username.") }
+        if username.contains("@") { return tr("Enter the username from your Gitea profile instead of your email address.") }
+        if [".", ".."].contains(username) || username.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) == nil {
+            return tr("Check the username on your Gitea profile.")
+        }
+        if password.isEmpty { return tr("Enter your password.") }
+        if !otp.isEmpty && otp.range(of: "^[0-9]{6}$", options: .regularExpression) == nil {
+            return tr("Use a six-digit code or leave this empty if two-factor authentication is off.")
+        }
+        return nil
+    }
+    var valid: Bool { issue == nil }
 }
 
 final class Worker {
@@ -454,6 +470,7 @@ struct AccountView: View {
     @State private var serverInput = Forge.gitea.host
     @State private var includePrivate = false
 
+    @State private var showPasswordIssue = false
     @State private var usePassword = false
     @State private var username = ""
     @State private var password = ""
@@ -466,6 +483,7 @@ struct AccountView: View {
             Text(tr("Username and password")).tag(true)
         }.pickerStyle(.segmented).labelsHidden()
             .onChange(of: usePassword) { _ in
+                showPasswordIssue = false
                 password = ""
                 otp = ""
                 token = ""
@@ -475,12 +493,16 @@ struct AccountView: View {
     }
     private var credentials: GiteaCredentials {
         let server = editingServer ? Forge.server(serverInput) ?? "" : Forge.gitea.host
-        return GiteaCredentials(host: server, username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-                                password: password, otp: otp.trimmingCharacters(in: .whitespacesAndNewlines))
+        return GiteaCredentials(host: server, username: username, password: password, otp: otp)
     }
     private func submitPassword() {
         let value = credentials
-        guard value.valid, inbox.authorizing == nil else { return }
+        guard inbox.authorizing == nil else { return }
+        showPasswordIssue = !value.valid
+        guard value.valid else {
+            inbox.problems[.gitea] = nil
+            return
+        }
         if editingServer { selectServer(browser: false) }
         advanced = false
         password = ""
@@ -494,8 +516,11 @@ struct AccountView: View {
             SecureField(tr("Two-factor code (if enabled)"), text: $otp).onSubmit { submitPassword() }
             Text(tr("Creates a read-only PRadar token on Gitea. Your password and code are not saved."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let issue = credentials.issue, showPasswordIssue || !password.isEmpty || !otp.isEmpty || username.contains("@") {
+                Text(issue).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
             Button(tr("Sign in with password"), action: submitPassword)
-                .buttonStyle(.borderedProminent).disabled(!credentials.valid || inbox.authorizing != nil)
+                .buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
         }.textFieldStyle(.roundedBorder).onDisappear { password = ""; otp = "" }
     }
     private func selectServer(browser: Bool) {
@@ -653,6 +678,7 @@ struct AccountView: View {
                 Text(tr("One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.")).font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical, 14).padding(.horizontal, 2)
         }.onReceive(inbox.drawerHidden) {
+            showPasswordIssue = false
             password = ""
             otp = ""
             token = ""
