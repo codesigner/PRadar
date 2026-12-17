@@ -66,7 +66,6 @@
 "Sign in with Gitea" = "使用 Gitea 登入";
 "Browser sign-in is unavailable in this build." = "此版本暫不支援瀏覽器登入。";
 "Gitea server (HTTPS)" = "Gitea 伺服器（HTTPS）";
-"Use server" = "使用此伺服器";
 "Change server" = "切換伺服器";
 "Advanced" = "進階選項";
 "Use a token with read access to users, organizations, repositories and issues." = "請使用可讀取使用者、組織、儲存庫和議題的唯讀權杖。";
@@ -74,3 +73,4 @@
 "Personal access token" = "個人存取權杖";
 "Sign in with token" = "使用權杖登入";
 "Check the Gitea token and its permissions." = "請檢查 Gitea 權杖及其權限。";
+"This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "此伺服器尚未提供 PRadar 瀏覽器登入設定。請聯絡伺服器管理員，或在「進階選項」使用權杖。";

@@ -66,7 +66,6 @@
 "Sign in with Gitea" = "使用 Gitea 登录";
 "Browser sign-in is unavailable in this build." = "此版本暂不支持浏览器登录。";
 "Gitea server (HTTPS)" = "Gitea 服务器（HTTPS）";
-"Use server" = "使用此服务器";
 "Change server" = "切换服务器";
 "Advanced" = "高级选项";
 "Use a token with read access to users, organizations, repositories and issues." = "请使用可读取用户、组织、仓库和议题的只读令牌。";
@@ -74,3 +73,4 @@
 "Personal access token" = "个人访问令牌";
 "Sign in with token" = "使用令牌登录";
 "Check the Gitea token and its permissions." = "请检查 Gitea 令牌及其权限。";
+"This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "此服务器没有提供 PRadar 浏览器登录配置。请联系服务器管理员，或在「高级选项」中使用令牌。";

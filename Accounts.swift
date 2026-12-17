@@ -150,19 +150,27 @@ struct AccountView: View {
 
     @State private var token = ""
     @State private var advanced = false
+    private func selectServer(browser: Bool) {
+        guard let server = Forge.server(serverInput), inbox.authorizing == nil else { return }
+        UserDefaults.standard.set(server, forKey: "giteaHost")
+        serverInput = server
+        token = ""
+        inbox.problems[.gitea] = nil
+        advanced = !browser
+        editingServer = false
+        if browser { inbox.connect(.gitea, false) }
+    }
     private var serverForm: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tr("Gitea server (HTTPS)"))
             TextField("git.example.org", text: $serverInput).textFieldStyle(.roundedBorder)
+                .onSubmit { selectServer(browser: true) }
             HStack {
-                Button(tr("Use server")) {
-                    guard let server = Forge.server(serverInput) else { return }
-                    UserDefaults.standard.set(server, forKey: "giteaHost")
-                    serverInput = server
-                    inbox.problems[.gitea] = nil
-                    advanced = false
-                    editingServer = false
-                }.disabled(Forge.server(serverInput) == nil)
+                Button(tr("Sign in with Gitea")) { selectServer(browser: true) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(Forge.server(serverInput) == nil || inbox.authorizing != nil)
+                Button(tr("Advanced")) { selectServer(browser: false) }
+                    .disabled(Forge.server(serverInput) == nil || inbox.authorizing != nil)
                 if !Forge.gitea.host.isEmpty {
                     Button(tr("Cancel")) { editingServer = false }
                 }
@@ -188,10 +196,8 @@ struct AccountView: View {
         token = ""
         inbox.connect(.gitea, false, personalToken: value)
     }
-    @ViewBuilder private var giteaLogin: some View {
-        if Forge.gitea.clientID.isEmpty {
-            tokenForm
-        } else {
+    private var giteaLogin: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Button(tr("Sign in with Gitea")) {
                 token = ""
                 inbox.connect(.gitea, false)

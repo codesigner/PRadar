@@ -5,8 +5,8 @@
 <key>CFBundleName</key><string>PRadar</string>
 <key>CFBundleIdentifier</key><string>app.pradar.mac</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>6</string>
-<key>CFBundleShortVersionString</key><string>1.5</string>
+<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>1.6.0</string>
 <key>CFBundleIconFile</key><string>Review.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>

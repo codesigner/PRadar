@@ -203,6 +203,7 @@ final class Inbox: ObservableObject {
     func problem(_ code: String) -> String {
         switch code {
         case "token": return tr("Check the Gitea token and its permissions.")
+        case "discovery": return tr("This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced.")
         case "client": return tr("Browser sign-in is unavailable in this build.")
         case "auth": return tr("Authorization expired or declined. Sign in again.")
         case "access": return tr("Check repository and organization access.")

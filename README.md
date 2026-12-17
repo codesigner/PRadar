@@ -41,8 +41,8 @@ Public repositories are the default. Enabling private repositories requests GitH
 
 Enter a trusted hostname such as `git.example.org`, optionally with a port. PRadar supports HTTPS servers hosted at the domain root. Sign out before changing servers.
 
-- When OAuth is configured for the server, choose **Sign in with Gitea** and approve access in your browser.
-- To use a personal access token, expand **Advanced**. Servers without OAuth configuration show token sign-in directly. Grant only `read:user`, `read:organization`, `read:repository`, and `read:issue`.
+- Choose **Sign in with Gitea** or press Return. PRadar looks up the server’s OAuth client ID and opens your browser for approval.
+- To use a personal access token, expand **Advanced**. Grant only `read:user`, `read:organization`, `read:repository`, and `read:issue`.
 
 PRadar stores tokens in macOS Keychain under **PRadar**, separately for each server. Signing out removes the local token. To revoke access on the server, revoke the app authorization or delete the personal token in your account settings.
 
@@ -91,7 +91,7 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.5.0-arm64.dmg`.
+The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.6.0-arm64.dmg`.
 
 `./package-dmg.sh` can repackage the built app. It uses the bundled interpreter and two checksum-pinned build tools, `ds_store` and `mac_alias`, to position Finder icons and the background. These tools stay in the build cache.
 
@@ -108,6 +108,18 @@ The distributor configures OAuth once. End users do not need to register an app.
 | `SIGNING_IDENTITY` | Select a signing identity. The default is ad hoc signing. Updates may prompt for Keychain access again. |
 
 Never bundle a client secret. Other Gitea servers can still use personal access tokens.
+
+#### Gitea browser sign-in
+
+Register PRadar as a public OAuth application on the Gitea instance with the redirect URI `http://127.0.0.1/`. To support fresh installs, serve the following JSON over HTTPS at `/.well-known/pradar.json` on that host. Replace the placeholder with the public client ID. This is a PRadar convention that requires server configuration.
+
+```json
+{"client_id":"YOUR_PUBLIC_CLIENT_ID"}
+```
+
+The file must be accessible without authentication or redirects. PRadar reads only the client ID, never an alternative authorization URL. Discovery runs when you choose browser sign-in, unless the client ID is already configured in the build or preferences.
+
+If you cannot publish the file, an administrator can provision `~/Library/Application Support/PRadar/oauth-clients.json` on each Mac. For example, `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` applies only to that exact host and port. It does not prefill a server. When the endpoint returns 404, PRadar checks this local mapping. If neither is configured, use **Advanced** for token sign-in. Keep passwords, tokens, and client secrets out of both files.
 
 ### Source and credits
 

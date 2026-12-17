@@ -41,8 +41,8 @@ PRadar 把 **GitHub 和 Gitea 的 PR** 汇总到 macOS 菜单栏。双指从触�
 
 输入你信任的服务器域名，例如 `git.example.org`，可带端口。仅支持 HTTPS 和根路径部署。切换服务器前请先退出登录。
 
-- 服务器已配置 OAuth 时，选择「使用 Gitea 登录」，在浏览器中确认授权。
-- 使用个人访问令牌时，展开「高级选项」。未配置 OAuth 的服务器直接显示令牌登录。建议只授予 `read:user`、`read:organization`、`read:repository` 和 `read:issue`。
+- 选择「使用 Gitea 登录」或按回车。PRadar 会查找该站点的 OAuth 客户端标识，并打开浏览器供你确认授权。
+- 使用个人访问令牌时，展开「高级选项」。建议只授予 `read:user`、`read:organization`、`read:repository` 和 `read:issue`。
 
 令牌保存在 macOS 钥匙串的 **PRadar** 条目中，按服务器区分。退出登录仅清除本机令牌。要撤销服务端访问权限，请在对应平台的账号设置中撤销应用授权或删除个人令牌。
 
@@ -91,7 +91,7 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.5.0-arm64.dmg`。
+首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.6.0-arm64.dmg`。
 
 可运行 `./package-dmg.sh` 重新打包已构建的应用。脚本用内置解释器和经过校验的 `ds_store`、`mac_alias` 设置 Finder 图标位置和安装背景。这两个工具仅保存在构建缓存中。
 
@@ -108,6 +108,18 @@ build/test-swipe
 | `SIGNING_IDENTITY` | 指定签名身份。默认为临时签名，更新时可能再次触发钥匙串提示。 |
 
 不要把 Client Secret 打包进应用。其他 Gitea 实例仍可使用个人访问令牌登录。
+
+#### Gitea 浏览器登录
+
+在目标 Gitea 实例上将 PRadar 注册为公开 OAuth 应用，回调地址填写 `http://127.0.0.1/`。要让全新安装的客户端自动发现配置，请在该站点通过 HTTPS 提供 `/.well-known/pradar.json`，将以下示例中的占位符替换为公开 Client ID。这是 PRadar 自定义的约定，需要服务器端配置。
+
+```json
+{"client_id":"YOUR_PUBLIC_CLIENT_ID"}
+```
+
+该文件应允许匿名访问且不重定向。PRadar 只读取客户端标识，授权地址始终指向输入的站点。用户选择浏览器登录时才查询配置。如果构建或偏好设置中已有对应标识，则直接使用。
+
+如果无法发布此文件，管理员也可在每台 Mac 上配置 `~/Library/Application Support/PRadar/oauth-clients.json`。例如 `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` 仅匹配对应的域名和端口，不会预填服务器。站点返回 404 时，PRadar 会查找本机映射。如果两处都没有配置，仍可从「高级选项」使用令牌登录。两个文件都不要包含密码、令牌或 Client Secret。
 
 ### 源码与致谢
 
