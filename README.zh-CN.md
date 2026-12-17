@@ -1,5 +1,7 @@
 # PRadar for macOS
 
+**Never miss a review.**
+
 [English](./README.md) · **简体中文**
 
 PRadar 把 **GitHub 和 Gitea 的 PR** 汇总到 macOS 菜单栏。双指从触控板左边缘向右滑，就能看到谁邀请你评审、谁在评论中提到了你，以及哪些 PR 仍将你列为评审人。

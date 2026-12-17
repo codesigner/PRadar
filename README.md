@@ -1,5 +1,7 @@
 # PRadar for macOS
 
+**Never miss a review.**
+
 **English** · [简体中文](./README.zh-CN.md)
 
 PRadar brings **GitHub and Gitea pull requests** into one macOS menu bar inbox. Swipe right from the left edge of your trackpad to see who requested a review, where someone mentioned you, and which other PRs still list you as a reviewer.
