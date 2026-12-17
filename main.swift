@@ -797,9 +797,10 @@ struct Panel: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
     var tabs: some View {
-        Picker("", selection: $tab) {
-            Text(tr("Pending")).tag(0)
-            Text(tr("Done") + " \(inbox.visibleItems.count - inbox.countPending(inbox.platform))").tag(1)
+        let pending = inbox.countPending(inbox.platform)
+        return Picker("", selection: $tab) {
+            Text(tr("Pending") + " \(pending)").tag(0)
+            Text(tr("Done") + " \(inbox.visibleItems.count - pending)").tag(1)
             Text(tr("All") + " \(inbox.visibleItems.count)").tag(2)
         }.labelsHidden().pickerStyle(.segmented).controlSize(inbox.slim ? .small : .regular)
     }
