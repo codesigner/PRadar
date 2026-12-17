@@ -559,7 +559,7 @@ struct AccountView: View {
         Picker(tr("Sign-in method"), selection: $usePassword) {
             Text(tr("Browser")).tag(false)
             Text(tr("Password sign-in")).tag(true)
-        }.pickerStyle(.segmented).labelsHidden()
+        }.pickerStyle(.segmented).labelsHidden().controlSize(inbox.slim ? .small : .regular)
             .onChange(of: usePassword) { _ in
                 showPasswordIssue = false
                 password = ""
@@ -629,7 +629,8 @@ struct AccountView: View {
                     Button(tr("Cancel")) { editingServer = false }
                 }
             } else {
-                HStack {
+                let layout = inbox.narrow ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                layout {
                     Button(tr("Sign in with Gitea")) { selectServer(browser: true) }
                         .buttonStyle(.borderedProminent)
                         .disabled(Forge.server(serverInput) == nil || inbox.authorizing != nil)
@@ -701,7 +702,7 @@ struct AccountView: View {
                             ForgeIcon(forge: forge, size: 20)
                             Text(forge.name).font(.headline)
                             Spacer()
-                            Text(forge.host).foregroundStyle(.secondary).lineLimit(1).help(forge.host)
+                            if !inbox.slim { Text(forge.host).foregroundStyle(.secondary).lineLimit(1).help(forge.host) }
                             if forge == .gitea && !forge.linked && !editingServer && inbox.workers[forge] == nil {
                                 Button(tr("Change server")) {
                                     serverInput = forge.host
@@ -709,6 +710,9 @@ struct AccountView: View {
                                     editingServer = true
                                 }.controlSize(.small)
                             }
+                        }
+                        if inbox.slim && !forge.host.isEmpty {
+                            Text(forge.host).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(forge.host)
                         }
                         if let username = inbox.names[forge] {
                             Label("@" + username, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
@@ -718,7 +722,8 @@ struct AccountView: View {
                         }
                         if let code = inbox.codes[forge] {
                             Text(tr("Enter this code on GitHub")).font(.callout)
-                            HStack {
+                            let layout = inbox.slim ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                            layout {
                                 Text(code).font(.title.monospaced().bold()).textSelection(.enabled)
                                 Button(tr("Copy code")) {
                                     NSPasteboard.general.clearContents()
@@ -767,7 +772,7 @@ struct AccountView: View {
                                 }
                             }
                         }
-                    }.disabled(inbox.locked).padding(15).frame(maxWidth: .infinity, alignment: .leading)
+                    }.disabled(inbox.locked).padding(inbox.slim ? 9 : 15).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                 }
                 Text(tr("One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.")).font(.caption).foregroundStyle(.secondary)

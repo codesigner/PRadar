@@ -151,6 +151,7 @@ extension Delegate {
     func runDrawerTest() {
         testSidebarSpace()
         inbox.mini = false
+        placeGrip()
         inbox.pinned = false
         let lang = Bundle.main.preferredLocalizations.first!
         if let expected = ProcessInfo.processInfo.environment["EXPECTED_LANG"] {
@@ -323,12 +324,26 @@ extension Delegate {
             }
             precondition(self.surface.hitTest(NSPoint(x: self.window.frame.width - 6, y: 120)) === handle)
             handle.mouseDown(with: event(.leftMouseDown, self.window.frame.width - 6))
-            handle.mouseDragged(with: event(.leftMouseDragged, 100))
-            precondition(self.window.frame.width == 360 && self.window.frame.minX == origin)
-            self.inbox.atMinimum = false
-            self.inbox.willMinimize = false
+            handle.mouseDragged(with: event(.leftMouseDragged, ResizeHandle.formWidth - 6))
+            preview("-slim")
+            handle.mouseDragged(with: event(.leftMouseDragged, self.inbox.minimumWidth - 6))
+            precondition(self.inbox.atMinimum && !self.inbox.willMinimize && self.inbox.slim)
+            handle.mouseUp(with: event(.leftMouseUp, self.inbox.minimumWidth - 6))
+            precondition(!self.inbox.mini && self.preferredWidth == self.inbox.minimumWidth)
+            precondition(self.window.frame.width == self.inbox.minimumWidth && self.window.frame.minX == origin)
+            precondition(!self.inbox.atMinimum && !self.inbox.willMinimize)
             precondition(self.inbox.narrow)
             preview("")
+            if !self.inbox.showAccounts {
+                precondition(self.inbox.iconsOnly && self.window.frame.width == 160)
+                self.inbox.managing = true
+                self.show(focus: false)
+                precondition(self.window.frame.width == 240 && !self.inbox.iconsOnly)
+                self.inbox.managing = false
+                self.show(focus: false)
+                precondition(self.window.frame.width == 160 && self.inbox.iconsOnly)
+            }
+            handle.mouseDown(with: event(.leftMouseDown, self.inbox.minimumWidth - 6))
             handle.mouseDragged(with: event(.leftMouseDragged, 634))
             handle.mouseUp(with: event(.leftMouseUp, 634))
             precondition(self.window.frame.width == 640 && self.surface.frame.width == 640)
@@ -339,9 +354,9 @@ extension Delegate {
             precondition(self.window.frame.width == 490 && self.preferredWidth == 490)
             print("Width drag, persistence, left alignment and double-click reset passed")
             handle.mouseDown(with: event(.leftMouseDown, 484))
-            handle.mouseDragged(with: event(.leftMouseDragged, 311))
+            handle.mouseDragged(with: event(.leftMouseDragged, self.inbox.minimumWidth - ResizeHandle.collapseDistance - 7))
             precondition(self.inbox.willMinimize)
-            handle.mouseUp(with: event(.leftMouseUp, 311))
+            handle.mouseUp(with: event(.leftMouseUp, self.inbox.minimumWidth - ResizeHandle.collapseDistance - 7))
             precondition(self.inbox.mini && Inbox().mini && self.rail.isVisible && !self.window.isVisible)
             let railFrame = self.rail.frame
             precondition(railFrame.minX == origin && railFrame.width == 46 && railFrame.maxY == screen.visibleFrame.maxY - 8)

@@ -141,6 +141,10 @@ final class Inbox: ObservableObject {
     }
     let railSelection = PassthroughSubject<RailAction, Never>()
     @Published var narrow = false
+    @Published var slim = false
+    @Published var iconsOnly = false
+    var accountLayoutChanged: () -> Void = {}
+    var minimumWidth: CGFloat { showAccounts ? ResizeHandle.formWidth : ResizeHandle.minimumWidth }
     @Published var atMinimum = false
     @Published var willMinimize = false
     var pinChanged: () -> Void = {}
@@ -453,28 +457,37 @@ struct Card: View {
     private var badge: some View {
         HStack(spacing: 5) {
             Image(systemName: e.style.0)
-            Text(eventName(e.kind))
+            if !inbox.iconsOnly { Text(eventName(e.kind)) }
         }.lineLimit(1).fixedSize().foregroundStyle(e.style.1)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(e.style.1.opacity(0.1), in: Capsule())
+            .help(eventName(e.kind)).accessibilityLabel(eventName(e.kind))
     }
     private var timestamp: some View {
         let date = Date(timeIntervalSince1970: Double(e.time))
         return HStack(spacing: 5) {
-            Text(done ? tr("Done") : tr("Waiting")).foregroundStyle(.secondary)
+            if inbox.slim {
+                Image(systemName: done ? "checkmark.circle" : "clock")
+                    .accessibilityLabel(done ? tr("Done") : tr("Waiting"))
+            } else {
+                Text(done ? tr("Done") : tr("Waiting")).foregroundStyle(.secondary)
+            }
             if done { Text(date, format: .dateTime.year().month(.twoDigits).day()) }
             else { Text(date, style: .relative).monospacedDigit() }
-        }.lineLimit(1).minimumScaleFactor(0.9).help(tr("Event time") + " " + date.formatted())
+        }.font(inbox.slim ? .caption : .system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.9).help(tr("Event time") + " " + date.formatted())
     }
     private var repository: some View {
         RepositoryLine(forge: e.forge, repo: e.repo, number: e.number)
     }
     @ViewBuilder private var closed: some View {
-        if e.state == "closed" { Text(tr("Closed")).foregroundStyle(.secondary).fixedSize() }
+        if e.state == "closed" {
+            if inbox.iconsOnly { Image(systemName: "xmark.circle").help(tr("Closed")).accessibilityLabel(tr("Closed")) }
+            else { Text(tr("Closed")).foregroundStyle(.secondary).fixedSize() }
+        }
     }
     @ViewBuilder var metadata: some View {
         if inbox.narrow {
-            HStack(spacing: 6) { badge; Spacer(minLength: 0); timestamp }
+            HStack(spacing: inbox.slim ? 2 : 6) { badge; Spacer(minLength: 0); timestamp }
             HStack(spacing: 6) { repository; Spacer(minLength: 0); closed }
         } else {
             HStack(spacing: 8) {
@@ -487,7 +500,18 @@ struct Card: View {
         }
     }
     @ViewBuilder private var action: some View {
-        if e.answered {
+        if inbox.iconsOnly {
+            if e.answered {
+                let name = e.kind == "评论提及" ? tr("Handled by approval") : tr("Review submitted")
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help(name).accessibilityLabel(name)
+            } else {
+                let name = done ? tr("Reopen") : tr("Mark done")
+                Button { inbox.toggle(e) } label: {
+                    Image(systemName: done ? "arrow.uturn.backward.circle" : "checkmark.circle").font(.title3)
+                        .frame(width: 23, height: 23).contentShape(Rectangle())
+                }.buttonStyle(.plain).help(name).accessibilityLabel(name)
+            }
+        } else if e.answered {
             Label(e.kind == "评论提及" ? tr("Handled by approval") : tr("Review submitted"), systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize()
         } else {
@@ -495,19 +519,33 @@ struct Card: View {
         }
     }
     var footer: some View {
-        let author = tr("Author") + " " + e.author
+        let author = inbox.slim ? "@" + e.author : tr("Author") + " " + e.author
         let relation = e.actor.isEmpty ? "" : "\(e.actor) → \(e.target)"
         let byline = author + (relation.isEmpty ? "" : "  ·  " + relation)
-        return ViewThatFits(in: .horizontal) {
+        return Group {
+            if inbox.iconsOnly {
+                HStack(spacing: 3) {
+                    Text(verbatim: author).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    action
+                }.help(byline)
+            } else {
+                fullFooter(author: author, relation: relation, byline: byline)
+            }
+        }.font(.callout)
+    }
+    private func fullFooter(author: String, relation: String, byline: String) -> some View {
+        ViewThatFits(in: .horizontal) {
             HStack {
                 Text(verbatim: byline).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 6)
                 action
             }
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
+                let row = inbox.slim && e.answered ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout())
+                row {
                     Text(verbatim: author).lineLimit(1).foregroundStyle(.secondary).help(author)
-                    Spacer(minLength: 4)
+                    if !inbox.slim || !e.answered { Spacer(minLength: 4) }
                     action
                 }
                 if !relation.isEmpty {
@@ -527,14 +565,14 @@ struct Card: View {
                 if let link = e.link { NSWorkspace.shared.open(link) }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(e.title).font(.system(size: inbox.narrow ? 14 : 15, weight: .semibold))
+                    Text(e.title).font(.system(size: inbox.iconsOnly ? 13 : inbox.narrow ? 14 : 15, weight: .semibold)).lineLimit(inbox.iconsOnly ? 4 : nil)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    Image(systemName: "arrow.up.right").font(.caption).fixedSize()
+                    if !inbox.iconsOnly { Image(systemName: "arrow.up.right").font(.caption).fixedSize() }
                 }.foregroundColor(hovered ? .accentColor : .primary)
-            }.buttonStyle(.plain).onHover { hovered = $0 }.help(tr("Open in browser"))
-            if let excerpt = e.excerpt { Text(excerpt).lineLimit(3).foregroundStyle(.secondary) }
+            }.buttonStyle(.plain).onHover { hovered = $0 }.help(inbox.iconsOnly ? [e.title, e.excerpt].compactMap { $0 }.joined(separator: "\n") : tr("Open in browser"))
+            if !inbox.iconsOnly, let excerpt = e.excerpt { Text(excerpt).lineLimit(3).foregroundStyle(.secondary) }
             footer
-        }.padding(inbox.narrow ? 11 : 14)
+        }.padding(inbox.slim ? 8 : inbox.narrow ? 11 : 14)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.07)))
     }
@@ -543,6 +581,7 @@ struct Card: View {
 struct RosterCard: View {
     let pr: RosterPR
     let narrow: Bool
+    let slim: Bool
     var body: some View {
         let date = Date(timeIntervalSince1970: Double(pr.updated))
         let author = tr("Author") + " " + pr.author
@@ -551,7 +590,7 @@ struct RosterCard: View {
                 RepositoryLine(forge: pr.forge, repo: pr.repo, number: pr.number)
                 Spacer(minLength: 0)
                 if !narrow {
-                    Text(tr("Updated")).fixedSize()
+                    if !slim { Text(tr("Updated")).fixedSize() }
                     Text(date, style: .date).fixedSize().help(date.formatted())
                 }
             }.font(.callout).foregroundStyle(.secondary)
@@ -572,17 +611,20 @@ struct RosterCard: View {
                     .lineLimit(1).help(pr.source)
                 if !narrow { Text(author).lineLimit(1).foregroundStyle(.secondary).help(author) }
                 Spacer(minLength: 0)
-                if pr.reviewed { Label(tr("Reviewed"), systemImage: "checkmark.circle").foregroundStyle(.green).fixedSize() }
+                if pr.reviewed {
+                    if slim { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help(tr("Reviewed")).accessibilityLabel(tr("Reviewed")) }
+                    else { Label(tr("Reviewed"), systemImage: "checkmark.circle").foregroundStyle(.green).fixedSize() }
+                }
             }.font(.callout)
             if narrow {
                 HStack(spacing: 5) {
-                    Text(author).lineLimit(1).help(author)
+                    Text(slim ? "@" + pr.author : author).lineLimit(1).help(author)
                     Spacer(minLength: 0)
-                    Text(tr("Updated")).fixedSize()
+                    if !slim { Text(tr("Updated")).fixedSize() }
                     Text(date, format: .dateTime.year().month(.twoDigits).day()).fixedSize().help(date.formatted())
                 }.font(.callout).foregroundStyle(.secondary)
             }
-        }.padding(narrow ? 11 : 14)
+        }.padding(slim ? 8 : narrow ? 11 : 14)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.07)))
     }
@@ -677,25 +719,40 @@ struct Panel: View {
         return Button {
             inbox.platform = source
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: inbox.slim ? 3 : 5) {
                 if let source { ForgeIcon(forge: source, size: 15) }
-                Text(source?.name ?? tr("All")).fontWeight(selected ? .semibold : .regular)
+                if !inbox.iconsOnly || source == nil {
+                    Text(source?.name ?? tr("All")).fontWeight(selected ? .semibold : .regular)
+                }
                 Text(String(inbox.countPending(source))).monospacedDigit()
                     .foregroundColor(selected ? .accentColor : .secondary)
             }
-            .lineLimit(1).minimumScaleFactor(0.78)
+            .font(inbox.slim ? .callout : .body).lineLimit(1).minimumScaleFactor(0.78)
             .frame(maxWidth: .infinity, minHeight: 29)
             .background(selected ? Color.accentColor.opacity(0.14) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.plain).help(source?.name ?? tr("All")).accessibilityLabel(source?.name ?? tr("All")).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    private func iconTab(_ title: String, _ symbol: String, _ count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: symbol)
+                Text(String(count)).monospacedDigit()
+            }.font(.callout).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 25)
+                .background(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
+                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(title).accessibilityLabel(title).accessibilityValue(String(count))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
     var tabs: some View {
         Picker("", selection: $tab) {
             Text(tr("Pending")).tag(0)
             Text(tr("Done") + " \(inbox.visibleItems.count - inbox.countPending(inbox.platform))").tag(1)
             Text(tr("All") + " \(inbox.visibleItems.count)").tag(2)
-        }.labelsHidden().pickerStyle(.segmented)
+        }.labelsHidden().pickerStyle(.segmented).controlSize(inbox.slim ? .small : .regular)
     }
     var typeFilter: some View {
         Picker("", selection: $kind) {
@@ -704,10 +761,10 @@ struct Panel: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: inbox.narrow ? 9 : 12) {
+            HStack(spacing: inbox.slim ? 6 : inbox.narrow ? 9 : 12) {
                 Image(systemName: "tray.full.fill").font(.title).foregroundStyle(Color.accentColor)
-                Text(tr("PRadar")).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
-                if let login = inbox.platform.flatMap({ inbox.names[$0] }) ?? inbox.data?.login {
+                if !inbox.iconsOnly { Text(tr("PRadar")).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1) }
+                if !inbox.iconsOnly, let login = inbox.platform.flatMap({ inbox.names[$0] }) ?? inbox.data?.login {
                     ViewThatFits(in: .horizontal) {
                         Text("@" + login).fixedSize().foregroundStyle(.secondary)
                         Color.clear.frame(width: 0, height: 1)
@@ -758,17 +815,30 @@ struct Panel: View {
                 }.padding(3).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
                     .padding(.bottom, 9)
             }
-            Picker(tr("Queue"), selection: $showingRoster) {
-                Text(tr("Events") + " \(inbox.countPending(inbox.platform))").tag(false)
-                Text(tr("Review list") + " \(inbox.visibleRoster.count)").tag(true)
-            }.labelsHidden().pickerStyle(.segmented).controlSize(.large).padding(.bottom, 10)
-            if showingRoster {
-                Text(tr("Open PRs where you or your team are reviewers and no events are pending."))
-                    .font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10)
+            if inbox.iconsOnly {
+                HStack(spacing: 3) {
+                    iconTab(tr("Events"), "bolt.fill", inbox.countPending(inbox.platform), selected: !showingRoster) { showingRoster = false }
+                    iconTab(tr("Review list"), "list.bullet", inbox.visibleRoster.count, selected: showingRoster) { showingRoster = true }
+                }.padding(.bottom, 6)
             } else {
-                HStack(spacing: 8) {
-                    tabs
+                Picker(tr("Queue"), selection: $showingRoster) {
+                    Text(tr("Events") + " \(inbox.countPending(inbox.platform))").tag(false)
+                    Text(tr("Review list") + " \(inbox.visibleRoster.count)").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).controlSize(inbox.slim ? .regular : .large).padding(.bottom, 10)
+            }
+            if showingRoster {
+                if !inbox.iconsOnly { Text(tr("Open PRs where you or your team are reviewers and no events are pending."))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10) }
+            } else {
+                HStack(spacing: inbox.iconsOnly ? 3 : 8) {
+                    if inbox.iconsOnly {
+                        let total = inbox.visibleItems.count
+                        let pending = inbox.countPending(inbox.platform)
+                        iconTab(tr("Pending"), "clock", pending, selected: tab == 0) { tab = 0 }
+                        iconTab(tr("Done"), "checkmark", total - pending, selected: tab == 1) { tab = 1 }
+                        iconTab(tr("All"), "tray", total, selected: tab == 2) { tab = 2 }
+                    } else { tabs }
                     if inbox.narrow {
                         Menu {
                             Picker(tr("All types"), selection: $kind) {
@@ -788,11 +858,14 @@ struct Panel: View {
                 Label(inbox.error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).padding(.bottom, 8)
             }
             HStack {
-                Toggle(inbox.narrow ? tr("Two-finger edge swipe") : tr("Swipe right from the left edge with two fingers"), isOn: Binding(get: { inbox.edgeEnabled }, set: inbox.setEdge))
+                Toggle(isOn: Binding(get: { inbox.edgeEnabled }, set: inbox.setEdge)) {
+                    if inbox.iconsOnly { Image(systemName: "hand.draw").accessibilityLabel(tr("Two-finger edge swipe")) }
+                    else { Text(inbox.narrow ? tr("Two-finger edge swipe") : tr("Swipe right from the left edge with two fingers")) }
+                }
                     .toggleStyle(.switch).controlSize(.small)
                 Spacer()
                 if inbox.unavailable { Text(tr("Gesture unavailable")).foregroundStyle(.orange) }
-                else if inbox.edgeEnabled && (!inbox.pinned || inbox.mini) { Text(tr("Swipe left to hide")).fixedSize() }
+                else if !inbox.slim && inbox.edgeEnabled && (!inbox.pinned || inbox.mini) { Text(tr("Swipe left to hide")).fixedSize() }
             }.font(.caption).foregroundStyle(.secondary).padding(.bottom, 9)
                 .help(tr("Gestures are processed on this Mac. Only swipes from the left edge open the panel."))
             Divider()
@@ -806,7 +879,7 @@ struct Panel: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         if showingRoster {
-                            ForEach(inbox.visibleRoster, id: \.prKey) { RosterCard(pr: $0, narrow: inbox.narrow) }
+                            ForEach(inbox.visibleRoster, id: \.prKey) { RosterCard(pr: $0, narrow: inbox.narrow, slim: inbox.slim) }
                         } else {
                             ForEach(filtered) { Card(inbox: inbox, e: $0) }
                         }
@@ -818,14 +891,16 @@ struct Panel: View {
             HStack {
                 if inbox.busy { ProgressView().controlSize(.small); Text(tr("Syncing…")) }
                 else if let d = inbox.data, d.updated > 0 {
-                    Text(tr("Last sync") + " " + Date(timeIntervalSince1970: Double(d.updated)).formatted(date: .omitted, time: .standard))
+                    let date = Date(timeIntervalSince1970: Double(d.updated))
+                    if inbox.iconsOnly { Text(date, style: .time).help(tr("Last sync") + " " + date.formatted()) }
+                    else { Text(tr("Last sync") + " " + date.formatted(date: .omitted, time: .standard)) }
                 }
                 Spacer()
-                Text(tr("Every 60s"))
+                if !inbox.slim { Text(tr("Every 60s")) } else if !inbox.busy && (inbox.data?.updated ?? 0) == 0 { Text(tr("Every 60s")) }
                 Divider().frame(height: 12)
                 Button(tr("Quit")) { NSApp.terminate(nil) }.buttonStyle(.borderless)
             }.font(.callout).lineLimit(1).foregroundStyle(.secondary).padding(.top, 10)
-        }.padding(.horizontal, inbox.narrow ? 12 : 16).padding(.vertical, 12).frame(minWidth: 360, minHeight: 360)
+        }.padding(.horizontal, inbox.slim ? 8 : inbox.narrow ? 12 : 16).padding(.vertical, 12).frame(minWidth: ResizeHandle.minimumWidth, minHeight: 360)
         .onReceive(inbox.railSelection) { action in
             inbox.managing = action == .accounts
             if !inbox.managing {
@@ -835,6 +910,7 @@ struct Panel: View {
                 kind = "全部类型"
             }
         }
+        .onChange(of: inbox.showAccounts) { _ in inbox.accountLayoutChanged() }
         .onChange(of: inbox.showCurrent) { _ in
             if !NSApp.windows.contains(where: { $0 is DrawerPanel && $0.isVisible }) {
                 inbox.platform = nil
@@ -849,7 +925,9 @@ struct Panel: View {
 final class ResizeHandle: NSView {
     static let defaultWidth: CGFloat = 490
     var resize: (CGFloat) -> Void = { _ in }
-    static let compactThreshold: CGFloat = 328
+    static let minimumWidth: CGFloat = 160
+    static let formWidth: CGFloat = 240
+    static let collapseDistance: CGFloat = 32
     var endResize: (CGFloat, CGFloat) -> Void = { _, _ in }
     private var initialWidth: CGFloat = 0
     private var offset: CGFloat?
@@ -1053,6 +1131,10 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         (UserDefaults.standard.object(forKey: "drawerWidth") as? Double) ?? ResizeHandle.defaultWidth
     }
     func layoutContent() {
+        let iconsOnly = surface.bounds.width < ResizeHandle.formWidth
+        if inbox.iconsOnly != iconsOnly { inbox.iconsOnly = iconsOnly }
+        let slim = surface.bounds.width < 320
+        if inbox.slim != slim { inbox.slim = slim }
         let narrow = surface.bounds.width < 460
         if inbox.narrow != narrow { inbox.narrow = narrow }
         surface.subviews.first?.frame = surface.bounds
@@ -1062,15 +1144,15 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
     private func widthLimit(_ screen: NSScreen) -> CGFloat {
         let available = screen.visibleFrame.width - 2 * SidebarSpace.gap
         if inbox.mini { return available - MiniRail.size.width - SidebarSpace.gap }
-        return inbox.pinned ? min(available, max(360, available - 220)) : available
+        return inbox.pinned ? min(available, max(inbox.minimumWidth, available - 220)) : available
     }
     func resizeDrawer(_ width: CGFloat) {
         guard expanded, let screen = window.screen else { return }
-        let atMinimum = !inbox.mini && width <= 360
+        let atMinimum = !inbox.mini && width <= inbox.minimumWidth
         if inbox.atMinimum != atMinimum { inbox.atMinimum = atMinimum }
-        let pending = !inbox.mini && width < ResizeHandle.compactThreshold
+        let pending = !inbox.mini && width < inbox.minimumWidth - ResizeHandle.collapseDistance
         if inbox.willMinimize != pending { inbox.willMinimize = pending }
-        let newWidth = min(max(360, width.rounded()), widthLimit(screen))
+        let newWidth = min(max(inbox.minimumWidth, width.rounded()), widthLimit(screen))
         guard newWidth != window.frame.width else { return }
         var rect = window.frame
         rect.size.width = newWidth
@@ -1140,6 +1222,12 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         surface.layer?.borderWidth = 1
         surface.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
         clip.addSubview(surface)
+        inbox.accountLayoutChanged = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.expanded, self.preferredWidth < ResizeHandle.formWidth else { return }
+                self.show(focus: false, on: self.window.screen)
+            }
+        }
         let host = NSHostingView(rootView: Panel(inbox: inbox, dismiss: { [weak self] in self?.hide() }))
         host.autoresizingMask = [.width, .height]
         surface.addSubview(host)
@@ -1149,7 +1237,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             guard let self else { return }
             self.inbox.atMinimum = false
             self.inbox.willMinimize = false
-            if !self.inbox.mini, width < ResizeHandle.compactThreshold, let screen = self.window.screen {
+            if !self.inbox.mini, width < self.inbox.minimumWidth - ResizeHandle.collapseDistance, let screen = self.window.screen {
                 UserDefaults.standard.set(Double(initial), forKey: "drawerWidth")
                 self.enterMini(on: screen)
             }
@@ -1221,7 +1309,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         let current = selected ?? (inbox.mini ? rail.screen : (expanded && inbox.pinned ? window.screen : nil))
         guard let screen = current ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
         let frame = screen.visibleFrame.insetBy(dx: SidebarSpace.gap, dy: 8)
-        let width = min(max(360, preferredWidth), widthLimit(screen))
+        let width = min(max(inbox.minimumWidth, preferredWidth), widthLimit(screen))
         let rect = NSRect(x: inbox.mini ? rail.frame.maxX + SidebarSpace.gap : frame.minX, y: frame.minY, width: width, height: frame.height)
         grip.orderOut(nil)
         window.setFrame(rect, display: true)
