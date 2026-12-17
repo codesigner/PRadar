@@ -42,6 +42,7 @@ PRadar 把 **GitHub 和 Gitea 的 PR** 汇总到 macOS 菜单栏。双指从触�
 输入你信任的服务器域名，例如 `git.example.org`，可带端口。仅支持 HTTPS 和根路径部署。切换服务器前请先退出登录。
 
 - 选择「使用 Gitea 登录」。服务器已发布 PRadar 登录配置时，会直接打开浏览器授权。否则，请在临时打开的 Gitea 设置窗口中登录。PRadar 会查找已有的公开应用，找不到时会预填注册表单，等你核对并确认创建。随后在默认浏览器中授权，浏览器可能需要再次登录。
+- 选择「用户名密码」，输入 Gitea 用户名和密码。启用了两步验证时，请填写六位验证码。此方式无需 Client ID。每次登录都会通过 [Gitea API](https://docs.gitea.com/development/api-usage/#generating-and-listing-api-tokens) 创建一个名为 `PRadar-…` 的只读令牌。应用仅保存令牌用于同步。可在 Gitea 的应用设置中撤销不再使用的令牌。服务器禁用密码认证时，请使用浏览器或个人令牌。
 - 使用个人访问令牌时，展开「高级选项」。建议只授予 `read:user`、`read:organization`、`read:repository` 和 `read:issue`。
 
 PRadar 默认使用 AES-256-GCM 加密 GitHub 和 Gitea 的会话，macOS 钥匙串只保存一把随机密钥。迁移完成后，每次启动只读取一次密钥，退出应用时清除内存中的会话和密钥。刷新时无需访问钥匙串。首次升级可能仍需逐个授权读取旧账号，应用校验新文件后才会尝试清理旧凭据。

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 import UserNotifications
 
@@ -134,6 +135,7 @@ final class Inbox: ObservableObject {
     var error: String { Forge.allCases.compactMap { f in problems[f].map { f.name + " · " + $0 } }.joined(separator: "\n") }
     var present: () -> Void = {}
     @Published var alerts = false
+    let drawerHidden = PassthroughSubject<Void, Never>()
     @Published var showCurrent = 0
     @Published var edgeEnabled = UserDefaults.standard.object(forKey: "edgeEnabled") as? Bool ?? true
     @Published var unavailable = false
@@ -211,12 +213,12 @@ final class Inbox: ObservableObject {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["review-inbox"])
         }
     }
-    func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil) {
+    func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil, credentials: GiteaCredentials? = nil) {
         guard authorizing == nil, !forge.host.isEmpty else { return }
         cancel(forge)
         authorizing = forge
         managing = true
-        start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken, clientID: clientID)
+        start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken, clientID: clientID, credentials: credentials)
     }
     func refresh(manual: Bool = false) {
         guard !preparing, !locked else { return }
@@ -229,11 +231,12 @@ final class Inbox: ObservableObject {
             start(f, login: false, includePrivate: false)
         }
     }
-    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil) {
+    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil, credentials: GiteaCredentials? = nil) {
         let session = login ? nil : sessions.session(f)
         guard login || session != nil else { pauseStorage(f, LoginError.file); return }
         let worker = Worker(f)
         worker.suppliedClientID = clientID
+        worker.credentials = credentials
         worker.personalToken = personalToken
         workers[f] = worker
         problems[f] = nil
@@ -302,6 +305,8 @@ final class Inbox: ObservableObject {
     }
     func problem(_ code: String) -> String {
         switch code {
+        case "credentials": return tr("Check your Gitea username, password and two-factor code.")
+        case "password_disabled": return tr("Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced.")
         case "token": return tr("Check the Gitea token and its permissions.")
         case "client": return tr("Browser sign-in is unavailable in this build.")
         case "auth": return tr("Authorization expired or declined. Sign in again.")
@@ -834,6 +839,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
     }
     func hide() {
         guard expanded else { return }
+        inbox.drawerHidden.send()
         expanded = false
         animate(to: -window.frame.width)
     }

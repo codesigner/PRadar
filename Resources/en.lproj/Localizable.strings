@@ -86,3 +86,13 @@
 "Review the PRadar settings below and confirm creation on Gitea. PRadar will continue automatically." = "Review the PRadar settings below and confirm creation on Gitea. PRadar will continue automatically.";
 "Open the PRadar public application with callback http://127.0.0.1/ or ask your administrator to enable sign-in." = "Open the PRadar public application with callback http://127.0.0.1/ or ask your administrator to enable sign-in.";
 "Find PRadar in Gitea" = "Find PRadar in Gitea";
+"Sign-in method" = "Sign-in method";
+"Browser" = "Browser";
+"Username and password" = "Username and password";
+"Gitea username" = "Gitea username";
+"Password" = "Password";
+"Two-factor code (if enabled)" = "Two-factor code (if enabled)";
+"Creates a read-only PRadar token on Gitea. Your password and code are not saved." = "Creates a read-only PRadar token on Gitea. Your password and code are not saved.";
+"Sign in with password" = "Sign in with password";
+"Check your Gitea username, password and two-factor code." = "Check your Gitea username, password and two-factor code.";
+"Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced." = "Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced.";

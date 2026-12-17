@@ -360,11 +360,25 @@ final class SessionCache {
     func clearAll() { entries.removeAll(); wrapping = nil; ready = false }
 }
 
+struct GiteaCredentials {
+    let host: String
+    let username: String
+    let password: String
+    let otp: String
+
+    var valid: Bool {
+        !host.isEmpty && !password.isEmpty && ![".", ".."].contains(username)
+            && username.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) != nil
+            && (otp.isEmpty || otp.range(of: "^[0-9]{6}$", options: .regularExpression) != nil)
+    }
+}
+
 final class Worker {
     let process = Process()
     let forge: Forge
     let id = UUID()
     var suppliedClientID: String?
+    var credentials: GiteaCredentials?
     var personalToken: String?
     init(_ forge: Forge) { self.forge = forge }
     func stop() { if process.isRunning { process.terminate() } }
@@ -372,6 +386,13 @@ final class Worker {
     func run(login: Bool, includePrivate: Bool, session: SessionCache.Session?, result: @escaping ([String:Any]) -> Void) throws {
         var config: [String:Any] = ["host": forge.host, "client_id": suppliedClientID ?? forge.clientID,
                                     "login": login, "private": includePrivate]
+        if let credentials {
+            self.credentials = nil
+            guard login, forge == .gitea, credentials.valid, credentials.host == config["host"] as? String else {
+                throw LoginError.invalid
+            }
+            config["credentials"] = ["username": credentials.username, "password": credentials.password, "otp": credentials.otp]
+        }
         if let personalToken { config["personal_token"] = personalToken; self.personalToken = nil }
         if !login {
             guard let session, session["host"] as? String == forge.host else { throw LoginError.keychain }
@@ -433,8 +454,50 @@ struct AccountView: View {
     @State private var serverInput = Forge.gitea.host
     @State private var includePrivate = false
 
+    @State private var usePassword = false
+    @State private var username = ""
+    @State private var password = ""
+    @State private var otp = ""
     @State private var token = ""
     @State private var advanced = false
+    private var loginMethod: some View {
+        Picker(tr("Sign-in method"), selection: $usePassword) {
+            Text(tr("Browser")).tag(false)
+            Text(tr("Username and password")).tag(true)
+        }.pickerStyle(.segmented).labelsHidden()
+            .onChange(of: usePassword) { _ in
+                password = ""
+                otp = ""
+                token = ""
+                advanced = false
+                inbox.problems[.gitea] = nil
+            }
+    }
+    private var credentials: GiteaCredentials {
+        let server = editingServer ? Forge.server(serverInput) ?? "" : Forge.gitea.host
+        return GiteaCredentials(host: server, username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                                password: password, otp: otp.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    private func submitPassword() {
+        let value = credentials
+        guard value.valid, inbox.authorizing == nil else { return }
+        if editingServer { selectServer(browser: false) }
+        advanced = false
+        password = ""
+        otp = ""
+        inbox.connect(.gitea, false, credentials: value)
+    }
+    private var passwordForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(tr("Gitea username"), text: $username)
+            SecureField(tr("Password"), text: $password).onSubmit { submitPassword() }
+            SecureField(tr("Two-factor code (if enabled)"), text: $otp).onSubmit { submitPassword() }
+            Text(tr("Creates a read-only PRadar token on Gitea. Your password and code are not saved."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button(tr("Sign in with password"), action: submitPassword)
+                .buttonStyle(.borderedProminent).disabled(!credentials.valid || inbox.authorizing != nil)
+        }.textFieldStyle(.roundedBorder).onDisappear { password = ""; otp = "" }
+    }
     private func selectServer(browser: Bool) {
         guard let server = Forge.server(serverInput), inbox.authorizing == nil else { return }
         UserDefaults.standard.set(server, forKey: "giteaHost")
@@ -449,15 +512,24 @@ struct AccountView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tr("Gitea server (HTTPS)"))
             TextField("git.example.org", text: $serverInput).textFieldStyle(.roundedBorder)
-                .onSubmit { selectServer(browser: true) }
-            HStack {
-                Button(tr("Sign in with Gitea")) { selectServer(browser: true) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(Forge.server(serverInput) == nil || inbox.authorizing != nil)
-                Button(tr("Advanced")) { selectServer(browser: false) }
-                    .disabled(Forge.server(serverInput) == nil || inbox.authorizing != nil)
+                .onSubmit { if !usePassword { selectServer(browser: true) } }
+                .onChange(of: serverInput) { _ in password = ""; otp = "" }
+            loginMethod
+            if usePassword {
+                passwordForm
                 if !Forge.gitea.host.isEmpty {
                     Button(tr("Cancel")) { editingServer = false }
+                }
+            } else {
+                HStack {
+                    Button(tr("Sign in with Gitea")) { selectServer(browser: true) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(Forge.server(serverInput) == nil || inbox.authorizing != nil)
+                    Button(tr("Advanced")) { selectServer(browser: false) }
+                        .disabled(Forge.server(serverInput) == nil || inbox.authorizing != nil)
+                    if !Forge.gitea.host.isEmpty {
+                        Button(tr("Cancel")) { editingServer = false }
+                    }
                 }
             }
         }
@@ -483,10 +555,15 @@ struct AccountView: View {
     }
     private var giteaLogin: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button(tr("Sign in with Gitea")) {
-                token = ""
-                inbox.connect(.gitea, false)
-            }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
+            loginMethod
+            if usePassword {
+                passwordForm
+            } else {
+                Button(tr("Sign in with Gitea")) {
+                    token = ""
+                    inbox.connect(.gitea, false)
+                }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
+            }
             DisclosureGroup(tr("Advanced"), isExpanded: $advanced) {
                 Button(tr("Find PRadar in Gitea")) { inbox.openSetup() }
                     .disabled(inbox.authorizing != nil)
@@ -575,6 +652,10 @@ struct AccountView: View {
                 }
                 Text(tr("One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.")).font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical, 14).padding(.horizontal, 2)
+        }.onReceive(inbox.drawerHidden) {
+            password = ""
+            otp = ""
+            token = ""
         }
     }
 }

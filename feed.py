@@ -323,6 +323,6 @@ if __name__ == "__main__":
     except PermissionError:
         send({"failure": "auth"})
     except RuntimeError as exc:
-        send({"failure": str(exc) if str(exc) in ("token", "client", "discovery", "access", "rate", "incomplete") else "network"})
+        send({"failure": str(exc) if str(exc) in ("credentials", "password_disabled", "token", "client", "discovery", "access", "rate", "incomplete") else "network"})
     except Exception:
         send({"failure": "network"})

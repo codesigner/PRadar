@@ -86,3 +86,13 @@
 "Review the PRadar settings below and confirm creation on Gitea. PRadar will continue automatically." = "已填入 PRadar 的公開應用程式設定。請核對並在 Gitea 中確認建立，隨後會自動繼續。";
 "Open the PRadar public application with callback http://127.0.0.1/ or ask your administrator to enable sign-in." = "請選擇回呼網址為 http://127.0.0.1/ 的 PRadar 公開應用程式，或請管理員啟用登入。";
 "Find PRadar in Gitea" = "在 Gitea 中尋找 PRadar";
+"Sign-in method" = "登入方式";
+"Browser" = "瀏覽器";
+"Username and password" = "使用者名稱與密碼";
+"Gitea username" = "Gitea 使用者名稱";
+"Password" = "密碼";
+"Two-factor code (if enabled)" = "六位驗證碼（啟用兩步驟驗證時填寫）";
+"Creates a read-only PRadar token on Gitea. Your password and code are not saved." = "將在 Gitea 上建立一個 PRadar 唯讀權杖。應用程式不會儲存密碼和驗證碼。";
+"Sign in with password" = "使用密碼登入";
+"Check your Gitea username, password and two-factor code." = "請檢查 Gitea 使用者名稱、密碼和兩步驟驗證碼。";
+"Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced." = "Gitea 無法建立唯讀權杖，請嘗試瀏覽器登入，或在「進階選項」使用權杖。";

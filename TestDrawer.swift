@@ -117,6 +117,11 @@ extension Delegate {
                              ("http://git.example.org" + path, false)] {
             precondition(GiteaSetup.settingsURL(URL(string: url)!, host: Forge.gitea.host) == valid)
         }
+        func validPassword(_ name: String, _ otp: String) -> Bool {
+            GiteaCredentials(host: Forge.gitea.host, username: name, password: "test", otp: otp).valid
+        }
+        precondition(validPassword("alice", "") && validPassword("alice", "012345"))
+        precondition(!validPassword("alice", "123") && !validPassword("alice:bob", ""))
         try! testSessionCache()
         let model = Inbox()
         let pr = RosterPR(id: "pr", repo: "o/r", title: "Example", author: "bob", url: "https://git.example.org/o/r/pulls/1",

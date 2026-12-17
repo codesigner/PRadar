@@ -17,6 +17,52 @@ USER = {"id": 12, "login": "alice"}
 
 
 class LoginTests(unittest.TestCase):
+    @patch("service.build_opener")
+    def test_password_login_and_token_reuse(self, opener):
+        post = opener.return_value.open
+        response = post.return_value.__enter__.return_value
+        response.status = 201
+        response.read.side_effect = [b'{"sha1":"test-access"}', json.dumps(USER).encode(), json.dumps(USER).encode()]
+        credentials = dict(username="alice", password=" test:pass ", otp="012345")
+        config = dict(host=GITEA, login=True, credentials=credentials)
+        messages = []
+        s.authorize(config, messages.append)
+        self.assertNotIn("credentials", config)
+        self.assertNotIn("test:pass", json.dumps(messages))
+        self.assertNotIn("012345", json.dumps(messages))
+        self.assertEqual(len(messages), 1)
+        s.authorize(dict(host=GITEA, session=messages[0]["session"]), self.fail)
+        self.assertEqual(post.call_count, 3)
+        req = post.call_args_list[0].args[0]
+        self.assertEqual(req.full_url, "https://git.example.org/api/v1/users/alice/tokens")
+        self.assertEqual(req.get_method(), "POST")
+        self.assertEqual(req.get_header("X-gitea-otp"), "012345")
+        self.assertEqual(req.get_header("Authorization"), "Basic " + base64.b64encode(b"alice: test:pass ").decode())
+        self.assertEqual(set(json.loads(req.data)["scopes"]), {"read:user", "read:organization", "read:repository", "read:issue"})
+        self.assertIsInstance(opener.call_args_list[0].args[0], s.BlockRedirect)
+        for call in post.call_args_list[1:]:
+            self.assertEqual(call.args[0].get_header("Authorization"), "token test-access")
+            self.assertFalse(call.args[0].has_header("X-gitea-otp"))
+
+    @patch("service.build_opener")
+    def test_password_rejected_without_retries_or_redirects(self, opener):
+        post = opener.return_value.open
+        for status, failure in [(401, "credentials"), (403, "password_disabled"), (307, "password_disabled"), (429, "rate")]:
+            post.reset_mock()
+            post.side_effect = HTTPError("https://git.example.org", status, "", {}, None)
+            with self.assertRaisesRegex(RuntimeError, failure):
+                s.authorize(dict(host=GITEA, login=True, credentials=dict(username="alice", password="test")), self.fail)
+            post.assert_called_once()
+            self.assertFalse(post.call_args.args[0].has_header("X-gitea-otp"))
+
+    @patch("service.build_opener")
+    def test_password_input_and_platform_validation(self, opener):
+        for host, name, otp in [(s.GITHUB, "alice", ""), (GITEA, "alice:bob", ""),
+                                (GITEA, "../a", ""), (GITEA, "alice", "12"), (GITEA, "alice", "123456\r\nx")]:
+            with self.assertRaisesRegex(RuntimeError, "credentials"):
+                s.authorize(dict(host=host, login=True, credentials=dict(username=name, password="test", otp=otp)), self.fail)
+        opener.assert_not_called()
+
     def test_host_validation(self):
         self.assertEqual(s.api_root("forge.example.org:3000"), "https://forge.example.org:3000/api/v1/")
         for invalid in ("", "../a", "a@b", "example.org?x", "https://example.org", "github.com:443", "a:99999"):
