@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import Security
 
@@ -46,7 +47,10 @@ enum Forge: String, CaseIterable, Identifiable {
         get { UserDefaults.standard.bool(forKey: "linked." + host) }
         nonmutating set { UserDefaults.standard.set(newValue, forKey: "linked." + host) }
     }
-    // Only the pause flag survives a restart. Credentials stay in Keychain.
+    var usesFile: Bool {
+        get { UserDefaults.standard.bool(forKey: "localFile." + host) }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: "localFile." + host) }
+    }
     var keychainPaused: Bool {
         get { UserDefaults.standard.bool(forKey: "keychainPaused." + host) }
         nonmutating set {
@@ -60,11 +64,15 @@ enum Forge: String, CaseIterable, Identifiable {
          kSecAttrService as String: "PRadar",
          kSecAttrAccount as String: host]
     }
-    func load() throws -> [String: Any] {
+    func load(startup: Bool) throws -> [String: Any] {
         var q = query
         q[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+        let status = try KeychainAccess.perform(startup: startup) {
+            SecItemCopyMatching(q as CFDictionary, &result)
+        }
+        if startup && status == errSecUserCanceled { throw LoginError.denied }
+        guard status == errSecSuccess,
               let bytes = result as? Data,
               let session = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any] else { throw LoginError.keychain }
         return session
@@ -72,43 +80,120 @@ enum Forge: String, CaseIterable, Identifiable {
     func save(_ session: [String:Any]) throws {
         guard session["host"] as? String == host, !host.isEmpty else { throw LoginError.invalid }
         let fields: [String:Any] = [kSecAttrLabel as String: "PRadar", kSecValueData as String: try JSONSerialization.data(withJSONObject: session)]
-        var result = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
-        if result == errSecItemNotFound {
-            result = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
+        try KeychainAccess.perform {
+            var result = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
+            if result == errSecItemNotFound {
+                result = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
+            }
+            guard result == errSecSuccess else { throw LoginError.keychain }
         }
-        guard result == errSecSuccess else { throw LoginError.keychain }
         linked = true
     }
     func remove() throws {
-        let result = SecItemDelete(query as CFDictionary)
+        let result = try KeychainAccess.perform { SecItemDelete(query as CFDictionary) }
         guard result == errSecSuccess || result == errSecItemNotFound else { throw LoginError.keychain }
         linked = false
     }
 }
 
-enum LoginError: Error { case keychain, invalid }
+enum LoginError: Error { case keychain, denied, file, invalid }
 
-// Access this cache on the main queue. The returned loader runs on a worker
-// queue, so a Keychain prompt cannot block the other platform's reads.
+// The file-based login keychain uses a process-wide interaction setting.
+// Serialize changes with startup reads and never wait for a dialog on the UI thread.
+private enum KeychainAccess {
+    static let lock = NSLock()
+    static func perform<T>(startup: Bool = false, _ action: () throws -> T) throws -> T {
+        if startup { lock.lock() }
+        else if !lock.try() { throw LoginError.keychain }
+        defer { lock.unlock() }
+        if startup { return try action() }
+        var prior = DarwinBoolean(false)
+        guard SecKeychainGetUserInteractionAllowed(&prior) == errSecSuccess,
+              SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { throw LoginError.keychain }
+        defer { _ = SecKeychainSetUserInteractionAllowed(prior.boolValue) }
+        return try action()
+    }
+}
+
+struct CredentialFiles {
+    var directory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/PRadar/Credentials", isDirectory: true)
+
+    private func access<T>(_ host: String, _ action: (Int32, String) throws -> T) throws -> T {
+        guard !host.isEmpty else { throw LoginError.file }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let dir = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard dir >= 0 else { throw LoginError.file }
+            defer { close(dir) }
+            var info = stat()
+            guard fstat(dir, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0
+            else { throw LoginError.file }
+            let name = SHA256.hash(data: Data(host.utf8)).map { String(format: "%02x", $0) }.joined()
+            return try action(dir, name + ".json")
+        } catch { throw LoginError.file }
+    }
+
+    func save(_ session: [String:Any], host: String) throws {
+        try access(host) { dir, name in
+            guard session["host"] as? String == host else { throw LoginError.file }
+            let data = try JSONSerialization.data(withJSONObject: session)
+            let tmp = UUID().uuidString
+            let fd = openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+            guard fd >= 0 else { throw LoginError.file }
+            defer { close(fd); unlinkat(dir, tmp, 0) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            guard renameat(dir, tmp, dir, name) == 0 else { throw LoginError.file }
+        }
+    }
+
+    func load(_ host: String) throws -> [String:Any] {
+        try access(host) { dir, name in
+            let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { throw LoginError.file }
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
+                  info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o077 == 0,
+                  let data = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd(),
+                  let value = try JSONSerialization.jsonObject(with: data) as? [String:Any],
+                  value["host"] as? String == host else { throw LoginError.file }
+            return value
+        }
+    }
+
+    func remove(_ host: String) throws {
+        try access(host) { dir, name in
+            guard unlinkat(dir, name, 0) == 0 || errno == ENOENT else { throw LoginError.file }
+        }
+    }
+}
+
 final class SessionCache {
     typealias Session = [String:Any]
     private var entries: [String:Session] = [:]
-    private let read: (Forge) throws -> Session
+    private let files: CredentialFiles
+    private let read: (Forge, Bool) throws -> Session
     private let write: (Forge, Session) throws -> Void
 
-    init(read: @escaping (Forge) throws -> Session = { try $0.load() },
+    init(files: CredentialFiles = CredentialFiles(),
+         read: @escaping (Forge, Bool) throws -> Session = { try $0.load(startup: $1) },
          write: @escaping (Forge, Session) throws -> Void = { try $0.save($1) }) {
+        self.files = files
         self.read = read
         self.write = write
     }
 
-    func loader(for forge: Forge) -> () throws -> Session {
+    func loader(for forge: Forge, startup: Bool = false) -> () throws -> Session {
         let host = forge.host
         let cached = entries[host]
-        return { [read] in
+        return { [read, files] in
             guard forge.host == host else { throw LoginError.keychain }
             if let cached { return cached }
-            let session = try read(forge)
+            let session = try forge.usesFile ? files.load(host) : read(forge, startup)
             guard session["host"] as? String == host else { throw LoginError.keychain }
             return session
         }
@@ -116,9 +201,27 @@ final class SessionCache {
 
     func accept(_ session: Session, for forge: Forge, persist: Bool) throws {
         guard session["host"] as? String == forge.host else { throw LoginError.keychain }
-        if persist { try write(forge, session) }
+        if persist {
+            if forge.usesFile {
+                try files.save(session, host: forge.host)
+                forge.linked = true
+            } else {
+                try write(forge, session)
+            }
+        }
         entries[forge.host] = session
         if forge.keychainPaused { forge.keychainPaused = false }
+    }
+
+    func remove(_ forge: Forge) throws {
+        if forge.usesFile {
+            try files.remove(forge.host)
+            forge.linked = false
+            forge.usesFile = false
+        } else {
+            try forge.remove()
+        }
+        clear(forge)
     }
 
     func clear(_ forge: Forge) { entries[forge.host] = nil }
@@ -277,8 +380,18 @@ struct AccountView: View {
                                 }.controlSize(.small)
                             }
                         }
+                        if forge.usesFile {
+                            Text(tr("Local file · unencrypted")).font(.caption).foregroundStyle(.orange)
+                        }
                         if let username = inbox.names[forge] {
                             Label("@" + username, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        }
+                        if !forge.usesFile && !forge.linked && forge.keychainPaused {
+                            Button(tr("Use local file")) { inbox.useFile(forge) }
+                        }
+                        if forge.usesFile && !forge.linked {
+                            Button(tr("Use Keychain")) { inbox.useKeychain(forge) }
+                                .disabled(inbox.authorizing != nil)
                         }
                         if let problem = inbox.problems[forge] {
                             Text(problem).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -312,7 +425,9 @@ struct AccountView: View {
                                 if includePrivate { Text(tr("GitHub grants write access with repo. This app only reads PR data.")).font(.caption) }
                             }
                             HStack {
-                                if forge.linked && forge.keychainPaused {
+                                if forge.linked && forge.keychainPaused && !forge.usesFile {
+                                    Button(tr("Use local file")) { inbox.useFile(forge) }
+                                        .disabled(inbox.workers[forge] != nil)
                                     Button(tr("Retry Keychain")) { inbox.retry(forge) }
                                         .disabled(inbox.workers[forge] != nil)
                                 } else if !forge.linked || (forge == .github && inbox.problems[forge] != nil) {
@@ -328,7 +443,7 @@ struct AccountView: View {
                     }.padding(15).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                 }
-                Text(tr("Tokens are stored in macOS Keychain. Signing out removes them from this Mac only.")).font(.caption).foregroundStyle(.secondary)
+                Text(tr("Keychain prompts only at launch. If you deny access, sign in again to save tokens in an unencrypted local file.")).font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical, 14).padding(.horizontal, 2)
         }
     }

@@ -52,7 +52,6 @@
 "Include private repositories (repo scope)" = "包含私有仓库（repo 权限）";
 "GitHub grants write access with repo. This app only reads PR data." = "GitHub 的 repo 权限含写入权限。本应用仅读取 PR 数据。";
 "Sign out" = "退出登录";
-"Tokens are stored in macOS Keychain. Signing out removes them from this Mac only." = "令牌保存在 macOS 钥匙串中，退出登录仅删除本机令牌。";
 "Keychain unavailable" = "无法访问钥匙串";
 "Authorization expired or declined. Sign in again." = "授权已过期或被拒绝，请重新登录。";
 "Check repository and organization access." = "请检查仓库和组织访问权限。";
@@ -77,3 +76,9 @@
 "Handled by approval" = "批准时已处理";
 "Keychain access paused. Click Refresh to retry." = "钥匙串访问已暂停。点击刷新重试。";
 "Retry Keychain" = "重试钥匙串访问";
+"Local file · unencrypted" = "本地文件 · 未加密";
+"Use local file" = "使用本地文件";
+"Use Keychain" = "使用钥匙串";
+"Sign in again to save a new token locally. The old Keychain item is unchanged." = "请重新登录以在本地保存新令牌。钥匙串中的原条目保持不变。";
+"Cannot access the local token file. Check its permissions." = "无法访问本地令牌文件，请检查文件权限。";
+"Keychain prompts only at launch. If you deny access, sign in again to save tokens in an unencrypted local file." = "仅启动时可能弹出钥匙串授权。若拒绝访问，重新登录后令牌会以明文存入本地文件。";

@@ -44,9 +44,11 @@ Enter a trusted hostname such as `git.example.org`, optionally with a port. PRad
 - Choose **Sign in with Gitea** or press Return. PRadar looks up the server’s OAuth client ID and opens your browser for approval.
 - To use a personal access token, expand **Advanced**. Grant only `read:user`, `read:organization`, `read:repository`, and `read:issue`.
 
-PRadar stores tokens in macOS Keychain under **PRadar**, separately for each server. Signing out removes the local token. To revoke access on the server, revoke the app authorization or delete the personal token in your account settings.
+PRadar uses macOS Keychain by default. Only startup reads can prompt for access, separately for each server. Refreshes reuse the in-memory session. If Keychain is locked or unavailable, sync pauses. Unlock it and click **Refresh**, or reopen PRadar if approval is required.
 
-PRadar loads each linked account from Keychain on first sync and reuses its session in memory until sign-out or quit. New and refreshed tokens are saved to Keychain. If access fails, automatic sync pauses for that server, even after restarting. Click **Refresh** to retry or use **Retry Keychain** in Accounts for a single server.
+If you deny a startup read, PRadar cannot retrieve the old token. Sign in again to store the new session in **an unencrypted file** under `~/Library/Application Support/PRadar/Credentials/`. The directory uses mode `0700` and files use `0600`. Other processes running as you may still read them. If macOS reports a generic authentication failure, choose **Use local file** in Accounts to switch explicitly.
+
+Signing out removes the active local credential and resets the storage choice. An inaccessible old Keychain item may remain. To revoke access, remove the authorization or token on the server.
 
 ## Using the drawer
 

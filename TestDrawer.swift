@@ -4,14 +4,19 @@ extension Delegate {
     private func testSessionCache() throws {
         // The drawer test has its own preferences domain and never calls Security.
         let a = Forge.gitea, b = Forge.github
-        for f in Forge.allCases { f.linked = true; f.keychainPaused = false }
+        for f in Forge.allCases { f.usesFile = false; f.linked = true; f.keychainPaused = false }
         defer {
             for f in Forge.allCases { f.linked = false; f.keychainPaused = false }
         }
         var reads: [Forge:Int] = [:]
         var writes = 0
         var denyWrite = false
-        let cache = SessionCache(read: { forge in
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = CredentialFiles(directory: root)
+        var prompts = 0
+        let cache = SessionCache(files: files, read: { forge, startup in
+            if startup { prompts += 1 }
             reads[forge, default: 0] += 1
             return ["host": forge.host, "revision": 1]
         }, write: { _,_ in
@@ -20,7 +25,7 @@ extension Delegate {
         })
         let model = Inbox(sessions: cache)
         func sync(_ forge: Forge, revision: Int = 1) throws {
-            let value = try cache.loader(for: forge)()
+            let value = try cache.loader(for: forge, startup: reads[forge] == nil)()
             precondition(value["revision"] as? Int == revision)
             try cache.accept(value, for: forge, persist: false)
         }
@@ -52,6 +57,25 @@ extension Delegate {
         model.shutdown()
         try sync(b)
         precondition(reads[b] == 2)
+        precondition(prompts == 2 && !a.usesFile)
+        model.receive(["failure":"denied"], from: a)
+        precondition(!a.linked && a.usesFile && !b.usesFile)
+        for revision in [4, 5] {
+            model.receive(["session":["host":a.host, "revision":revision]], from:a)
+            cache.clearAll()
+            try sync(a, revision: revision)
+        }
+        precondition(a.linked && writes == 2 && reads[a] == 4 && prompts == 2)
+        let paths = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        precondition(paths.count == 1)
+        for (path, mode) in [(root, 0o700), (paths[0], 0o600)] {
+            let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
+            precondition(attrs[.posixPermissions] as? Int == mode)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: paths[0].path)
+        do { _ = try files.load(a.host); preconditionFailure() } catch LoginError.file {}
+        try cache.remove(a)
+        precondition(!a.usesFile && !a.linked && !FileManager.default.fileExists(atPath: paths[0].path))
         print("Keychain cache, rotation, isolation, pause, resume and cleanup passed")
     }
 

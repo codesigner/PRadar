@@ -71,9 +71,33 @@ final class Inbox: ObservableObject {
     let sessions: SessionCache
     init(sessions: SessionCache = SessionCache()) { self.sessions = sessions }
 
+    func useFile(_ forge: Forge) {
+        cancel(forge)
+        sessions.clear(forge)
+        forge.usesFile = true
+        forge.linked = false
+        forge.keychainPaused = false
+        names[forge] = nil
+        snapshots[forge] = nil
+        combine()
+        problems[forge] = tr("Sign in again to save a new token locally. The old Keychain item is unchanged.")
+        managing = true
+        present()
+    }
+
+    func useKeychain(_ forge: Forge) {
+        forge.usesFile = false
+        forge.keychainPaused = false
+        problems[forge] = nil
+    }
+
     func pauseKeychain(_ forge: Forge) {
         sessions.clear(forge)
-        forge.keychainPaused = forge.linked
+        forge.keychainPaused = true
+        if forge.usesFile {
+            problems[forge] = tr("Cannot access the local token file. Check its permissions.")
+            return
+        }
         problems[forge] = forge.linked ? tr("Keychain access paused. Click Refresh to retry.") : tr("Keychain unavailable")
     }
 
@@ -140,7 +164,7 @@ final class Inbox: ObservableObject {
     func disconnect(_ forge: Forge) {
         cancel(forge)
         sessions.clear(forge)
-        do { try forge.remove() } catch { pauseKeychain(forge); return }
+        do { try sessions.remove(forge) } catch { pauseKeychain(forge); return }
         forge.keychainPaused = false
         platform = nil
         snapshots[forge] = nil
@@ -159,22 +183,22 @@ final class Inbox: ObservableObject {
         managing = true
         start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken)
     }
-    func refresh(manual: Bool = false) {
+    func refresh(manual: Bool = false, startup: Bool = false) {
         notifications(request: false)
-        syncAccounts(manual: manual)
+        syncAccounts(manual: manual, startup: startup)
     }
-    func syncAccounts(manual: Bool) {
+    func syncAccounts(manual: Bool, startup: Bool = false) {
         for f in Forge.allCases where f.linked && workers[f] == nil {
-            if f.keychainPaused && !manual {
-                if problems[f] == nil { problems[f] = tr("Keychain access paused. Click Refresh to retry.") }
+            if f.keychainPaused && !manual && !startup {
+                if problems[f] == nil { pauseKeychain(f) }
                 continue
             }
-            retry(f)
+            start(f, login: false, includePrivate: false, startup: startup)
         }
     }
-    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil) {
+    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil, startup: Bool = false) {
         if login { sessions.clear(f) }
-        let loadSession = sessions.loader(for: f)
+        let loadSession = sessions.loader(for: f, startup: startup)
         let worker = Worker(f)
         worker.personalToken = personalToken
         workers[f] = worker
@@ -197,6 +221,8 @@ final class Inbox: ObservableObject {
                     }
                 }
             } catch LoginError.keychain { failure = "keychain" }
+            catch LoginError.denied { failure = "denied" }
+            catch LoginError.file { failure = "file" }
             catch {}
             let reason = failure
             DispatchQueue.main.async {
@@ -232,7 +258,9 @@ final class Inbox: ObservableObject {
            let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes),
            snapshot.account.hasPrefix(forge.host + "-") {
             apply(snapshot)
-        } else if message["failure"] as? String == "keychain" {
+        } else if message["failure"] as? String == "denied" {
+            useFile(forge)
+        } else if message["failure"] as? String == "keychain" || message["failure"] as? String == "file" {
             pauseKeychain(forge)
         } else {
             problems[forge] = problem(message["failure"] as? String ?? "network")
@@ -738,7 +766,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             print("edge active", inbox.edgeEnabled && !inbox.unavailable)
             fflush(stdout)
         }
-        inbox.refresh()
+        inbox.refresh(startup: true)
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.inbox.refresh() }
         #endif
     }

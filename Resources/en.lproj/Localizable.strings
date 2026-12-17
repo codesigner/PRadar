@@ -52,7 +52,6 @@
 "Include private repositories (repo scope)" = "Include private repositories (repo scope)";
 "GitHub grants write access with repo. This app only reads PR data." = "GitHub grants write access with repo. This app only reads PR data.";
 "Sign out" = "Sign out";
-"Tokens are stored in macOS Keychain. Signing out removes them from this Mac only." = "Tokens are stored in macOS Keychain. Signing out removes them from this Mac only.";
 "Keychain unavailable" = "Keychain unavailable";
 "Authorization expired or declined. Sign in again." = "Authorization expired or declined. Sign in again.";
 "Check repository and organization access." = "Check repository and organization access.";
@@ -77,3 +76,9 @@
 "Handled by approval" = "Handled by approval";
 "Keychain access paused. Click Refresh to retry." = "Keychain access paused. Click Refresh to retry.";
 "Retry Keychain" = "Retry Keychain";
+"Local file · unencrypted" = "Local file · unencrypted";
+"Use local file" = "Use local file";
+"Use Keychain" = "Use Keychain";
+"Sign in again to save a new token locally. The old Keychain item is unchanged." = "Sign in again to save a new token locally. The old Keychain item is unchanged.";
+"Cannot access the local token file. Check its permissions." = "Cannot access the local token file. Check its permissions.";
+"Keychain prompts only at launch. If you deny access, sign in again to save tokens in an unencrypted local file." = "Keychain prompts only at launch. If you deny access, sign in again to save tokens in an unencrypted local file.";
