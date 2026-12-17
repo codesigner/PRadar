@@ -74,3 +74,4 @@
 "Sign in with token" = "Sign in with token";
 "Check the Gitea token and its permissions." = "Check the Gitea token and its permissions.";
 "This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced.";
+"Handled by approval" = "Handled by approval";

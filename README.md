@@ -15,10 +15,10 @@ PRadar brings **GitHub and Gitea pull requests** into one macOS menu bar inbox. 
 
 Only pending events count toward the menu bar badge and notifications. A PR with a pending event stays out of the review list. Once you handle its last event, it returns to the list if you or your team are still reviewers.
 
-For example, a teammate requests your review and then mentions you in a comment. Submitting a review handles the request. The mention stays pending until you mark it done.
+For example, a teammate requests your review and then mentions you in a comment. Approving the PR handles both events. A new mention or review request after your approval appears in Pending.
 
 - **Review requests** skip drafts, work in progress, and your own PRs. Submitting a review, including a comment-only review, handles earlier requests. A new request creates another event. Pushing commits alone does not.
-- **Mentions** in comments, review bodies, and inline replies need manual action. Opening a link leaves the event pending. **Mark done** and **Reopen** only change local state.
+- **Mentions** in comments, review bodies, and inline replies are handled by your next approval or when you mark them done. A comment-only review or another reviewer’s approval leaves them pending. Opening a link leaves the event pending. **Mark done** and **Reopen** only change local state.
 - **Review list** combines individual and team assignments into one row per PR. It excludes drafts, work in progress, and your own PRs. A reviewer assignment without a matching request event belongs here. Previously reviewed PRs carry a **Reviewed** label.
 
 Connect one account per platform. With both connected, choose **All**, **GitHub**, or **Gitea** to filter both queues. The numbers beside the platforms show pending events. The menu bar and notifications always include both platforms.

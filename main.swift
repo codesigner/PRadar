@@ -326,7 +326,7 @@ struct Card: View {
                     .lineLimit(1).foregroundStyle(.secondary)
                 Spacer()
                 if e.answered {
-                    Label(tr("Review submitted"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label(e.kind == "评论提及" ? tr("Handled by approval") : tr("Review submitted"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 } else {
                     Button(done ? tr("Reopen") : tr("Mark done")) { inbox.toggle(e) }.controlSize(.small)
                 }

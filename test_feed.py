@@ -91,6 +91,60 @@ class FeedTest(unittest.TestCase):
         self.assertEqual([e["id"] for e in events], ["c2", "c6", "c8"])
         self.assertEqual(events[-1]["url"], link)
 
+    def test_gitea_approval_clears_earlier_mentions_only(self):
+        timeline = [invite(1), group(2), item(3, "comment", body="@alice"),
+                    item(4, "review", "alice", review_id=10),
+                    item(5, "review", body="@alice", review_id=11)]
+        reviews = [dict(id=10, state="APPROVED", comments_count=2, user={"login":"alice"},
+                        submitted_at=item(4)["created_at"]),
+                   dict(id=11, state="APPROVED", comments_count=0, user={"login":"bob"},
+                        submitted_at=item(5)["created_at"])]
+
+        def get(path, **params):
+            if path.endswith("/timeline"):
+                return timeline
+            if path.endswith("/reviews"):
+                return reviews
+            if path.endswith("/comments"):
+                return [item(2, "comment", body="@alice"), item(6, "comment", body="@alice")]
+            return {"requested_reviewers": [{"login": "alice"}]}
+
+        def inspect():
+            return feed.inspect_pr(get, self.pr, "alice", {42:"Alpha"}, True, True, None)
+        record = inspect()
+        self.assertTrue(record["roster"]["reviewed"])
+        self.assertEqual([e["answered"] for e in record["events"]], [True, True, True, False, True, False])
+        timeline.append(invite(7))
+        latest = inspect()["events"][0]
+        self.assertEqual(latest["kind"], "重新评审")
+        self.assertFalse(latest["answered"])
+
+    def test_other_reviews_do_not_clear_mentions(self):
+        notes = [item(1, "comment", body="@alice")]
+        for who, state in [("bob", "APPROVED"), ("alice", "COMMENT"), ("alice", "REQUEST_CHANGES"),
+                           ("alice", "PENDING")]:
+            review = dict(user={"login":who}, state=state, submitted_at=item(2)["created_at"])
+            record = feed.events(self.pr, notes, [], "alice", {}, False, reviews=[review])
+            self.assertFalse(record["events"][0]["answered"])
+
+    def test_latest_approval_and_same_second(self):
+        notes = [item(i, "comment", body="@alice") for i in (1,3,4,5)]
+        reviews = [dict(user={"login":"alice"}, state="APPROVED", submitted_at=item(i)["created_at"])
+                   for i in (4,2)]
+        result = feed.events(self.pr, notes, [], "alice", {}, False, reviews=reviews)
+        self.assertEqual([e["answered"] for e in result["events"]], [True, True, False, False])
+        self.assertEqual(self.record(notes, previous=result)["events"], result["events"])
+
+    def test_approval_before_close_between_polls(self):
+        previous = dict(repo="org/repo", number=1, state="open", events=[
+            dict(kind="评论提及", answered=False, time=feed.stamp(item(1)["created_at"]))])
+        def get(path, **params):
+            self.assertEqual(path, "repos/org/repo/pulls/1/reviews")
+            return [dict(user={"login":"alice"}, state="APPROVED", submitted_at=item(2)["created_at"])]
+        closed = feed.close_record(get, previous, "alice")
+        self.assertEqual(closed["state"], "closed")
+        self.assertTrue(closed["events"][0]["answered"])
+
     def test_migration(self):
         timeline = [item(1, "review", "alice", review_id=9)]
         reviews = [

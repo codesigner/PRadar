@@ -36,7 +36,7 @@ def inspect(get, feed, issue, me, teams, previous):
         notes.extend(dict(c, id=suffix + str(c["id"])) for c in get(route, page=1))
     reviewed = any(t["type"] == "review" and feed.login(t) == me for t in timeline)
     entry = feed.roster_entry(pr, detail, me, teams, reviewed)
-    record = feed.events(pr, timeline, notes, me, teams, bool(entry), previous)
+    record = feed.events(pr, timeline, notes, me, teams, bool(entry), previous, reviews=reviews)
     record.update(repo=repo, number=n, title=pr["title"], author=feed.login(pr),
                   state=detail["state"], roster=entry)
     return record
@@ -56,20 +56,20 @@ def sync(get, feed, me, old):
     current = {**reviewed, **requested, **mentioned}
     prs, failed = old.get("prs", {}).copy(), []
     for url, prev in list(prs.items()):
-        if url in current or prev["state"] != "open":
+        if url in current or (prev["state"] != "open" and "approved_at" in prev):
             continue
         try:
-            detail = get(f'repos/{prev["repo"]}/pulls/{prev["number"]}')
-            if detail["state"] == "closed":
-                prs[url] = dict(prev, state="closed", roster=None,
-                                events=[e for e in prev["events"] if e["kind"] == "评论提及"])
-            else:
-                del prs[url]
+            if prev["state"] == "open":
+                detail = get(f'repos/{prev["repo"]}/pulls/{prev["number"]}')
+                if detail["state"] == "open":
+                    del prs[url]
+                    continue
+            prs[url] = feed.close_record(get, prev, me)
         except (RuntimeError, OSError):
             failed.append(url)
     for url, issue in current.items():
         prev = prs.get(url)
-        signature = [1, issue["updated_at"], issue["state"], url in requested,
+        signature = [2, issue["updated_at"], issue["state"], url in requested,
                      url in mentioned, sorted(teams)]
         if prev and prev["signature"] == signature and url not in old.get("failed", []) and now - prev["checked"] < 1800:
             continue

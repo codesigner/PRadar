@@ -39,11 +39,32 @@ def mentions(body, me):
     )
 
 
-def events(pr, timeline, inline, me, teams, requested, previous=None):
+def last_approval(reviews, me, previous=None):
+    # A later comment or dismissal does not undo a previously handled mention.
+    approved = (previous or {}).get("approved_at", 0)
+    for review in reviews:
+        if review.get("state") == "APPROVED" and login(review) == me and review.get("submitted_at"):
+            approved = max(approved, stamp(review["submitted_at"]))
+    return approved
+
+
+def close_record(get, previous, me):
+    """Check for a final approval when a tracked PR leaves the open searches."""
+    notes = [e for e in previous["events"] if e["kind"] == "评论提及"]
+    approved = previous.get("approved_at", 0)
+    if any(not e["answered"] for e in notes):
+        path = f'repos/{previous["repo"]}/pulls/{previous["number"]}/reviews'
+        approved = last_approval(get(path, page=1), me, previous)
+        notes = [dict(e, answered=e["answered"] or e["time"] < approved) for e in notes]
+    return dict(previous, state="closed", roster=None, events=notes, approved_at=approved)
+
+
+def events(pr, timeline, inline, me, teams, requested, previous=None, *, reviews=()):
     url = pr["html_url"]
     draft = pr["pull_request"]["draft"] or bool(WIP.match(pr["title"]))
     ready = stamp(pr["created_at"])
     requests, notes = {}, []
+    approved = last_approval(reviews, me, previous)
     reviewed = 0
     prior = set()
     for item in sorted(timeline, key=lambda x: (stamp(x["created_at"]), str(x["id"]).zfill(22))):
@@ -56,7 +77,7 @@ def events(pr, timeline, inline, me, teams, requested, previous=None):
         ):
             ready = when
         if kind == "review" and login(item) == me:
-            reviewed = when
+            reviewed = max(reviewed, when)
         if kind == "review_request":
             team = item.get("assignee_team") or {}
             if (item.get("assignee") or {}).get("login") == me:
@@ -95,13 +116,14 @@ def events(pr, timeline, inline, me, teams, requested, previous=None):
                     actor=login(item),
                     target=target,
                     url=url,
-                    answered=reviewed >= when,
+                    answered=max(reviewed, approved) >= when,
                 )
             )
     for note in notes + inline:
         body = note.get("body") or ""
         if login(note) == me or not mentions(body, me):
             continue
+        when = stamp(note["created_at"])
         link = note.get("html_url") or ""
         summary = " ".join(body.split())
         position = summary.lower().find("@" + me.lower())
@@ -111,15 +133,16 @@ def events(pr, timeline, inline, me, teams, requested, previous=None):
             dict(
                 id=f'c{note["id"]}',
                 kind="评论提及",
-                time=stamp(note["created_at"]),
+                time=when,
                 actor=login(note),
                 target=me,
                 url=link if link.startswith(url + "#") else url,
                 excerpt=excerpt,
-                answered=False,
+                # Keep ties pending when the API only provides second precision.
+                answered=when < approved,
             )
         )
-    return dict(ready=ready, draft=draft, events=result)
+    return dict(ready=ready, draft=draft, approved_at=approved, events=result)
 
 
 def roster_entry(pr, detail, me, teams, reviewed):
@@ -161,7 +184,7 @@ def inspect_pr(get, pr, me, teams, requested, mentioned, previous):
         # Gitea's mentioned search can miss replies inside review threads.
         if review["comments_count"]:
             inline.extend(get(f'{path}/{review["id"]}/comments', page=1))
-    record = events(pr, timeline, inline, me, teams, requested, previous)
+    record = events(pr, timeline, inline, me, teams, requested, previous, reviews=reviews)
     if pr["state"] == "open" and not record["draft"] and login(pr) != me:
         detail = get(f"{root}/pulls/{number}")
         reviewed = any(t["type"] == "review" and login(t) == me for t in timeline)
@@ -194,25 +217,21 @@ def sync(me, old):
     current = {**reviewed, **requested, **mentioned}
     failed = []
     for url, prev in list(prs.items()):
-        if url not in current and prev["state"] == "open":
-            # Distinguish a withdrawn invitation from a closed PR.
-            try:
+        if url in current or (prev["state"] != "open" and "approved_at" in prev):
+            continue
+        try:
+            if prev["state"] == "open":
                 pr = get(f'repos/{prev["repo"]}/issues/{prev["number"]}')
-            except (RuntimeError, OSError):
-                failed.append(url)
-                continue
-            if pr["state"] == "closed":
-                prs[url] = dict(
-                    prev,
-                    state="closed",
-                    events=[e for e in prev["events"] if e["kind"] == "评论提及"],
-                )
-            else:
-                del prs[url]
+                if pr["state"] == "open":
+                    del prs[url]
+                    continue
+            prs[url] = close_record(get, prev, me)
+        except (RuntimeError, OSError):
+            failed.append(url)
     for url, pr in current.items():
         prev = prs.get(url)
         signature = [
-            7,
+            8,
             pr["title"],
             pr["updated_at"],
             pr["pull_request"]["draft"],

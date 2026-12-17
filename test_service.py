@@ -146,7 +146,10 @@ class LoginTests(unittest.TestCase):
         issue = dict(html_url="https://github.com/o/r/pull/1", number=1, title="PR",
                      repository_url="https://api.github.com/repos/o/r", state="open",
                      created_at=date, updated_at=date, user={"login":"bob"})
+        reviews = []
         def get(path, **params):
+            if path.endswith("/reviews"):
+                return reviews
             if path.endswith("/pulls/1"):
                 return dict(requested_reviewers=[USER], state="open")
             if path.endswith("/timeline"):
@@ -157,3 +160,6 @@ class LoginTests(unittest.TestCase):
         r = github_feed.inspect(get, feed, issue, "alice", {}, None)
         self.assertTrue(r["roster"]["personal"])
         self.assertEqual([e["kind"] for e in r["events"]], ["个人邀请", "评论提及"])
+        reviews.append(dict(id=3, user=USER, state="APPROVED", submitted_at="2026-01-01T12:01:00Z"))
+        updated = github_feed.inspect(get, feed, issue, "alice", {}, r)
+        self.assertTrue(all(e["answered"] for e in updated["events"]))
