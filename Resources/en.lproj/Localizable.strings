@@ -75,3 +75,5 @@
 "Check the Gitea token and its permissions." = "Check the Gitea token and its permissions.";
 "This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced.";
 "Handled by approval" = "Handled by approval";
+"Keychain access paused. Click Refresh to retry." = "Keychain access paused. Click Refresh to retry.";
+"Retry Keychain" = "Retry Keychain";

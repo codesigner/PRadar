@@ -68,6 +68,24 @@ final class Inbox: ObservableObject {
     @Published var workers: [Forge:Worker] = [:]
     @Published var done = Set<String>()
     var snapshots: [Forge:Snapshot] = [:]
+    let sessions: SessionCache
+    init(sessions: SessionCache = SessionCache()) { self.sessions = sessions }
+
+    func pauseKeychain(_ forge: Forge) {
+        sessions.clear(forge)
+        forge.keychainPaused = forge.linked
+        problems[forge] = forge.linked ? tr("Keychain access paused. Click Refresh to retry.") : tr("Keychain unavailable")
+    }
+
+    func retry(_ forge: Forge) {
+        guard forge.linked, workers[forge] == nil else { return }
+        start(forge, login: false, includePrivate: false)
+    }
+
+    func shutdown() {
+        for forge in Forge.allCases { cancel(forge) }
+        sessions.clearAll()
+    }
     var busy: Bool { !workers.isEmpty }
     var showAccounts: Bool { managing || (data == nil && !busy) || authorizing != nil }
     var error: String { Forge.allCases.compactMap { f in problems[f].map { f.name + " · " + $0 } }.joined(separator: "\n") }
@@ -121,7 +139,9 @@ final class Inbox: ObservableObject {
     }
     func disconnect(_ forge: Forge) {
         cancel(forge)
-        do { try forge.remove() } catch { problems[forge] = tr("Keychain unavailable"); return }
+        sessions.clear(forge)
+        do { try forge.remove() } catch { pauseKeychain(forge); return }
+        forge.keychainPaused = false
         platform = nil
         snapshots[forge] = nil
         names[forge] = nil
@@ -139,13 +159,22 @@ final class Inbox: ObservableObject {
         managing = true
         start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken)
     }
-    func refresh() {
+    func refresh(manual: Bool = false) {
         notifications(request: false)
+        syncAccounts(manual: manual)
+    }
+    func syncAccounts(manual: Bool) {
         for f in Forge.allCases where f.linked && workers[f] == nil {
-            start(f, login: false, includePrivate: false)
+            if f.keychainPaused && !manual {
+                if problems[f] == nil { problems[f] = tr("Keychain access paused. Click Refresh to retry.") }
+                continue
+            }
+            retry(f)
         }
     }
     func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil) {
+        if login { sessions.clear(f) }
+        let loadSession = sessions.loader(for: f)
         let worker = Worker(f)
         worker.personalToken = personalToken
         workers[f] = worker
@@ -153,7 +182,15 @@ final class Inbox: ObservableObject {
         DispatchQueue.global(qos: .utility).async {
             var failure = "network"
             do {
-                try worker.run(login: login, includePrivate: includePrivate) { message in
+                let session = login ? nil : try loadSession()
+                // The user may have signed out while Keychain was prompting.
+                let active = try DispatchQueue.main.sync { () throws -> Bool in
+                    guard self.workers[f]?.id == worker.id else { return false }
+                    if let session { try self.sessions.accept(session, for: f, persist: false) }
+                    return true
+                }
+                guard active else { return }
+                try worker.run(login: login, includePrivate: includePrivate, session: session) { message in
                     DispatchQueue.main.async {
                         guard self.workers[f]?.id == worker.id else { return }
                         self.receive(message, from: f)
@@ -176,8 +213,8 @@ final class Inbox: ObservableObject {
             return
         }
         if let session = message["session"] as? [String:Any] {
-            do { try forge.save(session) } catch {
-                cancel(forge); problems[forge] = tr("Keychain unavailable"); return
+            do { try sessions.accept(session, for: forge, persist: true) } catch {
+                cancel(forge); pauseKeychain(forge); return
             }
             names[forge] = session["username"] as? String
             codes[forge] = nil
@@ -195,6 +232,8 @@ final class Inbox: ObservableObject {
            let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes),
            snapshot.account.hasPrefix(forge.host + "-") {
             apply(snapshot)
+        } else if message["failure"] as? String == "keychain" {
+            pauseKeychain(forge)
         } else {
             problems[forge] = problem(message["failure"] as? String ?? "network")
         }
@@ -209,7 +248,6 @@ final class Inbox: ObservableObject {
         case "access": return tr("Check repository and organization access.")
         case "rate": return tr("API rate limit reached. Will retry automatically.")
         case "incomplete": return tr("GitHub search results were incomplete.")
-        case "keychain": return tr("Keychain unavailable")
         default: return tr("Sync failed. Check your network connection.")
         }
     }
@@ -442,7 +480,7 @@ struct Panel: View {
                     Image(systemName: inbox.alerts ? "bell.fill" : "bell.slash")
                 }.help(inbox.alerts ? tr("Notification settings") : tr("Enable desktop notifications"))
                 Button(action: dismiss) { Image(systemName: "chevron.left.2") }.help(tr("Hide sidebar (Esc)"))
-                Button { inbox.refresh() } label: { Image(systemName: "arrow.clockwise") }
+                Button { inbox.refresh(manual: true) } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(inbox.busy).help(tr("Refresh"))
             }.buttonStyle(.borderless).padding(.bottom, 15)
             if inbox.showAccounts {
@@ -711,7 +749,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         case .close: hide()
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { Trackpad.shared.stop() }
+    func applicationWillTerminate(_ notification: Notification) { inbox.shutdown(); Trackpad.shared.stop() }
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         if expanded { show() } else { placeGrip() }
     }

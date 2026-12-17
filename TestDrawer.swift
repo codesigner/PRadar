@@ -1,6 +1,60 @@
 import AppKit
 
 extension Delegate {
+    private func testSessionCache() throws {
+        // The drawer test has its own preferences domain and never calls Security.
+        let a = Forge.gitea, b = Forge.github
+        for f in Forge.allCases { f.linked = true; f.keychainPaused = false }
+        defer {
+            for f in Forge.allCases { f.linked = false; f.keychainPaused = false }
+        }
+        var reads: [Forge:Int] = [:]
+        var writes = 0
+        var denyWrite = false
+        let cache = SessionCache(read: { forge in
+            reads[forge, default: 0] += 1
+            return ["host": forge.host, "revision": 1]
+        }, write: { _,_ in
+            writes += 1
+            if denyWrite { throw LoginError.keychain }
+        })
+        let model = Inbox(sessions: cache)
+        func sync(_ forge: Forge, revision: Int = 1) throws {
+            let value = try cache.loader(for: forge)()
+            precondition(value["revision"] as? Int == revision)
+            try cache.accept(value, for: forge, persist: false)
+        }
+        for _ in 0..<60 { try sync(a); try sync(b) }
+        precondition(reads == [a:1, b:1] && writes == 0)
+        model.receive(["session": ["host": a.host, "revision": 2]], from: a)
+        try sync(a, revision: 2)
+        precondition(writes == 1 && reads[a] == 1)
+        model.receive(["failure":"keychain"], from: a)
+        precondition(a.keychainPaused && !b.keychainPaused)
+        try sync(b)
+        precondition(reads[b] == 1)
+        b.linked = false
+        let restarted = Inbox(sessions: cache)
+        for _ in 0..<60 { restarted.syncAccounts(manual: false) }
+        precondition(restarted.workers.isEmpty && restarted.problems[a] != nil)
+        try sync(a)
+        precondition(!a.keychainPaused && reads[a] == 2)
+        denyWrite = true
+        model.receive(["session": ["host": a.host, "revision": 3]], from: a)
+        precondition(a.keychainPaused && writes == 2)
+        model.syncAccounts(manual: false)
+        precondition(model.workers.isEmpty)
+        try sync(a)
+        precondition(reads[a] == 3)
+        cache.clear(a)
+        try sync(a)
+        precondition(reads[a] == 4)
+        model.shutdown()
+        try sync(b)
+        precondition(reads[b] == 2)
+        print("Keychain cache, rotation, isolation, pause, resume and cleanup passed")
+    }
+
     func runDrawerTest() {
         let lang = Bundle.main.preferredLocalizations.first!
         if let expected = ProcessInfo.processInfo.environment["EXPECTED_LANG"] {
@@ -19,6 +73,7 @@ extension Delegate {
         UserDefaults.standard.set("git.example.org", forKey: "giteaHost")
         precondition(Forge.gitea.accepts(URL(string: "https://git.example.org/o/r")!))
         precondition(!Forge.gitea.accepts(URL(string: "https://git.example.org:3000/o/r")!))
+        try! testSessionCache()
         let model = Inbox()
         let pr = RosterPR(id: "pr", repo: "o/r", title: "Example", author: "bob", url: "https://git.example.org/o/r/pulls/1",
                           number: 1, updated: 1, personal: true, reviewed: true, groups: ["Alpha"])

@@ -46,6 +46,15 @@ enum Forge: String, CaseIterable, Identifiable {
         get { UserDefaults.standard.bool(forKey: "linked." + host) }
         nonmutating set { UserDefaults.standard.set(newValue, forKey: "linked." + host) }
     }
+    // Only the pause flag survives a restart. Credentials stay in Keychain.
+    var keychainPaused: Bool {
+        get { UserDefaults.standard.bool(forKey: "keychainPaused." + host) }
+        nonmutating set {
+            let key = "keychainPaused." + host
+            if newValue { UserDefaults.standard.set(true, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+    }
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "PRadar",
@@ -57,7 +66,7 @@ enum Forge: String, CaseIterable, Identifiable {
         var result: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
               let bytes = result as? Data,
-              let session = try JSONSerialization.jsonObject(with: bytes) as? [String:Any] else { throw LoginError.keychain }
+              let session = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any] else { throw LoginError.keychain }
         return session
     }
     func save(_ session: [String:Any]) throws {
@@ -79,6 +88,43 @@ enum Forge: String, CaseIterable, Identifiable {
 
 enum LoginError: Error { case keychain, invalid }
 
+// Access this cache on the main queue. The returned loader runs on a worker
+// queue, so a Keychain prompt cannot block the other platform's reads.
+final class SessionCache {
+    typealias Session = [String:Any]
+    private var entries: [String:Session] = [:]
+    private let read: (Forge) throws -> Session
+    private let write: (Forge, Session) throws -> Void
+
+    init(read: @escaping (Forge) throws -> Session = { try $0.load() },
+         write: @escaping (Forge, Session) throws -> Void = { try $0.save($1) }) {
+        self.read = read
+        self.write = write
+    }
+
+    func loader(for forge: Forge) -> () throws -> Session {
+        let host = forge.host
+        let cached = entries[host]
+        return { [read] in
+            guard forge.host == host else { throw LoginError.keychain }
+            if let cached { return cached }
+            let session = try read(forge)
+            guard session["host"] as? String == host else { throw LoginError.keychain }
+            return session
+        }
+    }
+
+    func accept(_ session: Session, for forge: Forge, persist: Bool) throws {
+        guard session["host"] as? String == forge.host else { throw LoginError.keychain }
+        if persist { try write(forge, session) }
+        entries[forge.host] = session
+        if forge.keychainPaused { forge.keychainPaused = false }
+    }
+
+    func clear(_ forge: Forge) { entries[forge.host] = nil }
+    func clearAll() { entries.removeAll() }
+}
+
 final class Worker {
     let process = Process()
     let forge: Forge
@@ -87,11 +133,14 @@ final class Worker {
     init(_ forge: Forge) { self.forge = forge }
     func stop() { if process.isRunning { process.terminate() } }
 
-    func run(login: Bool, includePrivate: Bool, result: @escaping ([String:Any]) -> Void) throws {
+    func run(login: Bool, includePrivate: Bool, session: SessionCache.Session?, result: @escaping ([String:Any]) -> Void) throws {
         var config: [String:Any] = ["host": forge.host, "client_id": forge.clientID,
                                     "login": login, "private": includePrivate]
         if let personalToken { config["personal_token"] = personalToken; self.personalToken = nil }
-        if !login { config["session"] = try forge.load() }
+        if !login {
+            guard let session, session["host"] as? String == forge.host else { throw LoginError.keychain }
+            config["session"] = session
+        }
         let input = Pipe(), output = Pipe()
         guard let resources = Bundle.main.resourceURL else { throw LoginError.invalid }
         let python = resources.appendingPathComponent("Runtime/bin/python3.13")
@@ -263,7 +312,10 @@ struct AccountView: View {
                                 if includePrivate { Text(tr("GitHub grants write access with repo. This app only reads PR data.")).font(.caption) }
                             }
                             HStack {
-                                if !forge.linked || (forge == .github && inbox.problems[forge] != nil) {
+                                if forge.linked && forge.keychainPaused {
+                                    Button(tr("Retry Keychain")) { inbox.retry(forge) }
+                                        .disabled(inbox.workers[forge] != nil)
+                                } else if !forge.linked || (forge == .github && inbox.problems[forge] != nil) {
                                     Button(tr("Sign in with GitHub")) {
                                         inbox.connect(forge, includePrivate)
                                     }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)

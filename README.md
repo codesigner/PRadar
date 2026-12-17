@@ -46,6 +46,8 @@ Enter a trusted hostname such as `git.example.org`, optionally with a port. PRad
 
 PRadar stores tokens in macOS Keychain under **PRadar**, separately for each server. Signing out removes the local token. To revoke access on the server, revoke the app authorization or delete the personal token in your account settings.
 
+PRadar loads each linked account from Keychain on first sync and reuses its session in memory until sign-out or quit. New and refreshed tokens are saved to Keychain. If access fails, automatic sync pauses for that server, even after restarting. Click **Refresh** to retry or use **Retry Keychain** in Accounts for a single server.
+
 ## Using the drawer
 
 | Action | How |

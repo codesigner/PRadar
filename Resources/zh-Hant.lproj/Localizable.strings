@@ -75,3 +75,5 @@
 "Check the Gitea token and its permissions." = "請檢查 Gitea 權杖及其權限。";
 "This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "此伺服器尚未提供 PRadar 瀏覽器登入設定。請聯絡伺服器管理員，或在「進階選項」使用權杖。";
 "Handled by approval" = "核准時已處理";
+"Keychain access paused. Click Refresh to retry." = "鑰匙圈存取已暫停。按重新整理即可重試。";
+"Retry Keychain" = "重試鑰匙圈存取";
