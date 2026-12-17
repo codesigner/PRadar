@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import Combine
 import AppKit
@@ -57,6 +58,39 @@ struct Snapshot: Decodable {
     var failedCount: Int? = nil
     let items: [Event]
     let roster: [RosterPR]
+}
+
+struct PendingNotice: Equatable {
+    let id, eventID, title, subtitle, body, url: String
+
+    init(account: String, event: Event) {
+        eventID = event.id
+        let digest = SHA256.hash(data: Data((account + "\0" + event.id).utf8))
+        id = "pending." + Data(digest).base64EncodedString()
+        title = "\(eventName(event.kind)) · \(event.repo) #\(event.number)"
+        subtitle = event.title
+        let date = Date(timeIntervalSince1970: Double(event.time))
+        let actor = event.actor.isEmpty ? event.author : event.actor
+        let relation = event.target.isEmpty ? actor : actor + " → " + event.target
+        var lines = [relation + " · " + event.forge.name + " · " + date.formatted(date: .abbreviated, time: .shortened)]
+        if let excerpt = event.excerpt, !excerpt.isEmpty { lines.append(excerpt) }
+        if actor != event.author { lines.append(tr("Author") + " " + event.author) }
+        if event.state == "closed" { lines.append(tr("Closed")) }
+        body = lines.joined(separator: "\n")
+        url = event.url
+    }
+
+    func request(announce: Bool) -> UNNotificationRequest {
+        let message = UNMutableNotificationContent()
+        message.title = title
+        message.subtitle = subtitle
+        message.body = body
+        message.threadIdentifier = "review-pending"
+        message.userInfo = ["url": url]
+        message.interruptionLevel = announce ? .active : .passive
+        if announce { message.sound = .default }
+        return UNNotificationRequest(identifier: id, content: message, trigger: nil)
+    }
 }
 
 final class Inbox: ObservableObject {
@@ -237,10 +271,8 @@ final class Inbox: ObservableObject {
         names[forge] = nil
         problems[forge] = nil
         combine()
-        if data == nil {
-            lastSummary = ""
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["review-inbox"])
-        }
+        removeNotices(for: forge, keeping: [])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["review-inbox"])
     }
     func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil, credentials: GiteaCredentials? = nil) {
         guard authorizing == nil, !forge.host.isEmpty else { return }
@@ -374,14 +406,15 @@ final class Inbox: ObservableObject {
         let previous = defaults.stringArray(forKey: key)
         let seen = Set(previous ?? [])
         let handled = Set(defaults.stringArray(forKey: "done." + value.account) ?? [])
-        let announce = value.updated > 0 && previous != nil && normalized.contains {
+        let newest = normalized.filter {
             !$0.answered && !handled.contains($0.id) && !seen.contains($0.id)
-        }
-        if announce { showCurrent += 1 }
+        }.max { $0.time < $1.time }
+        let announceID = value.updated > 0 && previous != nil ? newest?.id : nil
+        if announceID != nil { showCurrent += 1 }
         if value.updated > 0 { defaults.set(normalized.map(\.id), forKey: key) }
-        combine(announce: announce)
+        combine(announceID: announceID)
     }
-    func combine(announce: Bool = false) {
+    func combine(announceID: String? = nil) {
         let parts = Forge.allCases.compactMap { snapshots[$0] }
         done = Set(parts.flatMap { UserDefaults.standard.stringArray(forKey: "done." + $0.account) ?? [] })
         data = parts.isEmpty ? nil : Snapshot(account: parts.map(\.account).joined(separator: "|"),
@@ -390,31 +423,47 @@ final class Inbox: ObservableObject {
             items: parts.flatMap(\.items).sorted { $0.time > $1.time },
             roster: parts.flatMap(\.roster).sorted { $0.updated > $1.updated })
         badge(pending)
-        updateSummary(announce: announce)
+        updateNotices(announceID: announceID)
     }
-    private var lastSummary = ""
-    func updateSummary(announce: Bool = false) {
-        guard alerts, let data, data.updated > 0 else { return }
-        let center = UNUserNotificationCenter.current()
-        let id = "review-inbox"
-        let waiting = items.filter { !handled($0) }
-        let signature = data.account + "|" + waiting.map { $0.id + $0.title }.joined(separator: "|")
-        guard signature != lastSummary else { return }
-        lastSummary = signature
-        if waiting.isEmpty {
-            center.removeDeliveredNotifications(withIdentifiers: [id])
-            return
+    private var posted = [String: PendingNotice]()
+
+    func pendingNotices(for forge: Forge) -> [PendingNotice] {
+        guard let snapshot = snapshots[forge] else { return [] }
+        return snapshot.items.filter { !handled($0) }.sorted { $0.time < $1.time }
+            .map { PendingNotice(account: snapshot.account, event: $0) }
+    }
+
+    private func removeNotices(for forge: Forge, keeping current: Set<String>) {
+        let key = "pending-notices." + forge.rawValue
+        let previous = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        guard previous != current else { return }
+        let removed = Array(previous.subtracting(current))
+        if !removed.isEmpty {
+            let center = UNUserNotificationCenter.current()
+            center.removePendingNotificationRequests(withIdentifiers: removed)
+            center.removeDeliveredNotifications(withIdentifiers: removed)
+            for id in removed { posted[id] = nil }
         }
-        let message = UNMutableNotificationContent()
-        message.title = String(format: tr("PRadar · %ld pending"), waiting.count)
-        message.body = waiting.prefix(3).map {
-            "\(eventName($0.kind)) #\($0.number)  " + String($0.title.prefix(38))
-        }.joined(separator: "\n")
-        message.interruptionLevel = announce ? .active : .passive
-        if announce { message.sound = .default }
-        center.add(.init(identifier: id, content: message, trigger: nil)) { error in
-            if error != nil {
-                DispatchQueue.main.async { self.lastSummary = "" }
+        UserDefaults.standard.set(Array(current), forKey: key)
+    }
+
+    private func updateNotices(announceID: String? = nil) {
+        guard alerts else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: ["review-inbox"])
+        for forge in Forge.allCases {
+            // A second account may still be loading. Only reconcile a known snapshot.
+            guard let snapshot = snapshots[forge], snapshot.updated > 0 else { continue }
+            let notices = pendingNotices(for: forge)
+            removeNotices(for: forge, keeping: Set(notices.map(\.id)))
+            for notice in notices where posted[notice.id] != notice {
+                posted[notice.id] = notice
+                center.add(notice.request(announce: notice.eventID == announceID)) { error in
+                    guard error != nil else { return }
+                    DispatchQueue.main.async {
+                        if self.posted[notice.id] == notice { self.posted[notice.id] = nil }
+                    }
+                }
             }
         }
     }
@@ -426,7 +475,7 @@ final class Inbox: ObservableObject {
             } else {
                 DispatchQueue.main.async {
                     self.alerts = settings.authorizationStatus == .authorized
-                    if self.alerts { self.updateSummary() } else { self.lastSummary = "" }
+                    if self.alerts { self.updateNotices() } else { self.posted.removeAll() }
                     if request {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
                     }

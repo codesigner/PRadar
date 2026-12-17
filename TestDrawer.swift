@@ -202,7 +202,7 @@ extension Delegate {
         func event(_ id: String) -> Event {
             Event(id: id, kind: "评论提及", title: pr.title, repo: pr.repo, actor: pr.author, author: pr.author,
                   target: "alice", url: pr.url + "#comment", state: "open", number: 1, time: Int(Date().timeIntervalSince1970) - (id == "first" ? 120 : 420),
-                  excerpt: nil, answered: false)
+                  excerpt: "Please review this change", answered: false)
         }
         let account = UUID().uuidString
         func load(_ events: [Event]) {
@@ -211,13 +211,27 @@ extension Delegate {
         let first = event("first"), second = event("second")
         load([])
         precondition(model.pending == 0 && model.roster.count == 1)
+        load([first, second, event("third"), event("fourth")])
+        precondition(model.pendingNotices(for: .gitea).count == 4)
         load([first, second])
         precondition(model.roster.isEmpty && model.pending == 2)
+        let notices = model.pendingNotices(for: .gitea)
+        precondition(notices.count == 2 && notices[0].id != notices[1].id)
+        let request = notices[1].request(announce: false)
+        precondition(request.content.interruptionLevel == .passive && request.content.sound == nil)
+        precondition(request.content.title == eventName(first.kind) + " · o/r #1")
+        precondition(request.content.subtitle == first.title && request.content.body.contains("bob → alice"))
+        precondition(request.content.body.contains("Please review this change"))
+        precondition(request.content.userInfo["url"] as? String == first.url)
+        precondition(notices[0].request(announce: true).content.interruptionLevel == .active)
         model.toggle(first)
+        precondition(model.pendingNotices(for: .gitea) == [notices[0]])
         precondition(model.roster.isEmpty && model.pending == 1)
         model.toggle(second)
         precondition(model.roster.count == 1 && model.pending == 0)
+        precondition(model.pendingNotices(for: .gitea).isEmpty)
         model.toggle(first)
+        precondition(model.pendingNotices(for: .gitea) == [notices[1]])
         precondition(model.roster.isEmpty && model.pending == 1)
         let gitHubAccount = "github.com-" + account
         let gh = RosterPR(id: "gh", repo: pr.repo, title: pr.title, author: pr.author,
@@ -235,6 +249,9 @@ extension Delegate {
         model.apply(gitSnapshot)
         precondition(model.countPending(.github) == 1 && model.countPending(.gitea) == 1 && model.pending == 2)
         precondition(model.visibleItems.count == 1 && model.visibleRoster.isEmpty)
+        precondition(model.pendingNotices(for: .github).first?.id != notices[1].id)
+        precondition(model.pendingNotices(for: .gitea) == [notices[1]])
+        print("Pending notification content, routing and account separation passed")
         model.toggle(model.visibleItems[0])
         precondition(model.pending == 1 && model.visibleRoster.count == 1 && model.countPending(.github) == 0)
         model.platform = .gitea

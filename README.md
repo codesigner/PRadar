@@ -78,7 +78,7 @@ PRadar uses the private macOS MultitouchSupport interface. It processes touch po
 
 ### Notifications and sync
 
-PRadar checks the HTTPS APIs every 60 seconds. Notification Center shows the total pending count and up to three recent events. The first summary is silent. New pending events can trigger alerts. Click the summary to open the inbox. Dismissing it leaves the events pending.
+PRadar checks the HTTPS APIs every 60 seconds. Each pending event gets a notification with the repository, PR number, title, requester, target, event time and a comment excerpt when available. Expand the PRadar stack in Notification Center to see individual events. Click one to open its PR or comment. Dismissing a notification leaves the event pending. The first sync is silent. Each account sync can play a sound for at most one new event. Handling the event removes its notification. Notification previews may include private repository information. You can limit previews in System Settings → Notifications → PRadar.
 
 The first sync starts with open PRs. Later syncs also look for mentions on recently updated closed PRs. On Gitea, PRadar combines review-request, reviewed, and mention searches, checks reviewer membership against PR details, and reads inline replies on tracked PRs. It uses timeline events to identify requests. PRs missed by all searches and events withdrawn between polls may be missed. **All** in the events view shows only events still being tracked.
 
