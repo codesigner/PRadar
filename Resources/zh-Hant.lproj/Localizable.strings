@@ -112,3 +112,6 @@
 "Unpin sidebar" = "取消固定側邊欄";
 "Allow Accessibility access to move windows beside PRadar." = "允許「輔助使用」權限後，其他視窗會自動移到側邊欄右側。";
 "Allow access" = "前往授權";
+"Release for compact mode" = "放開以切換為圖示列";
+"Restore sidebar" = "還原完整側邊欄";
+"Drag farther left for compact mode" = "繼續向左拖曳可切換為圖示列";

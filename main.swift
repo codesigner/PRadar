@@ -136,6 +136,12 @@ final class Inbox: ObservableObject {
     var error: String { Forge.allCases.compactMap { f in problems[f].map { f.name + " · " + $0 } }.joined(separator: "\n") }
     var present: () -> Void = {}
     @Published var alerts = false
+    @Published var mini = UserDefaults.standard.bool(forKey: "miniRail") {
+        didSet { UserDefaults.standard.set(mini, forKey: "miniRail") }
+    }
+    let railSelection = PassthroughSubject<RailAction, Never>()
+    @Published var atMinimum = false
+    @Published var willMinimize = false
     var pinChanged: () -> Void = {}
     @Published var needsWindowAccess = false
     @Published var pinned = UserDefaults.standard.bool(forKey: "drawerPinned") {
@@ -515,6 +521,75 @@ struct RosterCard: View {
     }
 }
 
+enum RailAction: CaseIterable {
+    case events, reviews, accounts, expand
+    var icon: String {
+        switch self {
+        case .events: return "tray.full.fill"
+        case .reviews: return "checklist"
+        case .accounts: return "person.crop.circle"
+        case .expand: return "arrow.up.left.and.arrow.down.right"
+        }
+    }
+    var label: String {
+        switch self {
+        case .events: return tr("Pending")
+        case .reviews: return tr("Review list")
+        case .accounts: return tr("Accounts")
+        case .expand: return tr("Restore sidebar")
+        }
+    }
+}
+
+struct MiniRail: View {
+    static let size = CGSize(width: 46, height: 176)
+    @ObservedObject var inbox: Inbox
+    let select: (RailAction) -> Void
+    @State private var hover: RailAction?
+    var body: some View {
+        VStack(spacing: 3) {
+            ForEach(RailAction.allCases, id: \.self) { action in
+                if action == .expand { Divider().frame(width: 26).padding(.vertical, 2) }
+                Button { select(action) } label: {
+                    Image(systemName: action.icon)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(action == .events ? Color.accentColor : .primary)
+                        .frame(width: 36, height: 36)
+                        .background(hover == action ? Color.primary.opacity(0.11) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .topTrailing) {
+                            if action == .events && inbox.pending > 0 {
+                                Text(inbox.pending > 99 ? "99+" : String(inbox.pending))
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .monospacedDigit().foregroundColor(.white)
+                                    .padding(.horizontal, 3).frame(minWidth: 15, minHeight: 15)
+                                    .background(.red, in: Capsule())
+                                    .offset(x: 2, y: -2)
+                            }
+                        }
+                }.buttonStyle(.plain).accessibilityLabel(action.label).help(action.label)
+                    .onHover { inside in hover = inside ? action : nil }
+            }
+        }.frame(width: Self.size.width, height: Self.size.height)
+    }
+}
+
+final class HoverArea: NSView {
+    var hover: (Bool) -> Void = { _ in }
+    private var area: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let next = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        area = next
+        addTrackingArea(next)
+    }
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+}
+
 struct Panel: View {
     @ObservedObject var inbox: Inbox
     let dismiss: () -> Void
@@ -582,6 +657,10 @@ struct Panel: View {
                 Button { inbox.refresh(manual: true) } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(inbox.busy).help(tr("Refresh"))
             }.buttonStyle(.borderless).padding(.bottom, 15)
+            if inbox.atMinimum {
+                Label(inbox.willMinimize ? tr("Release for compact mode") : tr("Drag farther left for compact mode"), systemImage: "sidebar.left")
+                    .font(.callout.bold()).foregroundStyle(Color.accentColor).padding(.bottom, 10)
+            }
             if inbox.pinned && inbox.needsWindowAccess {
                 HStack(spacing: 8) {
                     Text(tr("Allow Accessibility access to move windows beside PRadar."))
@@ -661,6 +740,15 @@ struct Panel: View {
                 Button(tr("Quit")) { NSApp.terminate(nil) }.buttonStyle(.borderless)
             }.font(.callout).foregroundStyle(.secondary).padding(.top, 10)
         }.padding(.horizontal, 16).padding(.vertical, 12).frame(minWidth: 360, minHeight: 360)
+        .onReceive(inbox.railSelection) { action in
+            inbox.managing = action == .accounts
+            if !inbox.managing {
+                showingRoster = action == .reviews
+                inbox.platform = nil
+                tab = 0
+                kind = "全部类型"
+            }
+        }
         .onChange(of: inbox.showCurrent) { _ in
             if !NSApp.windows.contains(where: { $0 is DrawerPanel && $0.isVisible }) {
                 inbox.platform = nil
@@ -675,6 +763,9 @@ struct Panel: View {
 final class ResizeHandle: NSView {
     static let defaultWidth: CGFloat = 490
     var resize: (CGFloat) -> Void = { _ in }
+    static let compactThreshold: CGFloat = 328
+    var endResize: (CGFloat, CGFloat) -> Void = { _, _ in }
+    private var initialWidth: CGFloat = 0
     private var offset: CGFloat?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
@@ -684,13 +775,17 @@ final class ResizeHandle: NSView {
             offset = nil
             resize(Self.defaultWidth)
         } else {
-            offset = window.frame.width - event.locationInWindow.x
+            initialWidth = window.frame.width
+            offset = initialWidth - event.locationInWindow.x
         }
     }
     override func mouseDragged(with event: NSEvent) {
         if let offset { resize(event.locationInWindow.x + offset) }
     }
-    override func mouseUp(with event: NSEvent) { offset = nil }
+    override func mouseUp(with event: NSEvent) {
+        if let offset { endResize(event.locationInWindow.x + offset, initialWidth) }
+        offset = nil
+    }
     override func draw(_ dirtyRect: NSRect) {
         NSColor.secondaryLabelColor.withAlphaComponent(0.55).setFill()
         NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1.5, y: bounds.midY - 23,
@@ -759,6 +854,8 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
                              backing: .buffered, defer: false)
     let grip = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                        backing: .buffered, defer: false)
+    let rail = NSPanel(contentRect: NSRect(origin: .zero, size: MiniRail.size),
+                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let surface = NSVisualEffectView()
     let resizeHandle = ResizeHandle()
     private let room = WindowRoom()
@@ -766,13 +863,74 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
     private var dragMonitor: Any?
     private var dragged = false
 
+    private var hoverWork: DispatchWorkItem?
+    var reservedFrame: CGRect { inbox.mini ? rail.frame : window.frame }
+
+    private func trackHover(_ inside: Bool, rail sourceIsRail: Bool) {
+        guard inbox.mini else { return }
+        hoverWork?.cancel()
+        if inside && (!sourceIsRail || expanded) { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.inbox.mini else { return }
+            self.evaluateHover(at: NSEvent.mouseLocation)
+        }
+        hoverWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? 0.12 : 0.30), execute: work)
+    }
+
+    func evaluateHover(at point: NSPoint) {
+        guard inbox.mini else { return }
+        if rail.frame.contains(point) {
+            if !expanded { show(focus: false) }
+        } else if expanded && !window.frame.contains(point) && inbox.authorizing == nil {
+            guard NSEvent.pressedMouseButtons == 0 else { trackHover(false, rail: false); return }
+            if window.isKeyWindow && window.firstResponder is NSTextView { return }
+            hide()
+        }
+    }
+
+    private func placeRail(on screen: NSScreen) {
+        let visible = screen.visibleFrame
+        let size = MiniRail.size
+        let rect = CGRect(x: visible.minX + SidebarSpace.gap, y: visible.maxY - size.height - 8,
+                          width: size.width, height: size.height)
+        grip.orderOut(nil)
+        rail.setFrame(rect, display: true)
+        rail.orderFrontRegardless()
+    }
+
+    func enterMini(on screen: NSScreen) {
+        motion += 1
+        hoverWork?.cancel()
+        inbox.mini = true
+        inbox.drawerHidden.send()
+        expanded = false
+        window.orderOut(nil)
+        placeRail(on: screen)
+        updateWindowSpace()
+    }
+
+    func selectRail(_ action: RailAction) {
+        hoverWork?.cancel()
+        if action == .expand {
+            let screen = rail.screen
+            inbox.mini = false
+            rail.orderOut(nil)
+            show(on: screen)
+            updateWindowSpace()
+        } else {
+            if inbox.authorizing == nil { inbox.railSelection.send(action) }
+            show()
+        }
+    }
+
     private func updateWindowSpace() {
-        guard expanded && inbox.pinned, let screen = window.screen, let primary = NSScreen.screens.first else { return }
+        guard (expanded || inbox.mini) && inbox.pinned, let screen = (inbox.mini ? rail : window).screen, let primary = NSScreen.screens.first else { return }
         let trusted = AXIsProcessTrusted()
         if inbox.needsWindowAccess != !trusted { inbox.needsWindowAccess = !trusted }
         guard trusted else { return }
         room.update(SidebarSpace(screen: screen.frame, visible: screen.visibleFrame,
-                                 sidebar: window.frame, primaryTop: primary.frame.maxY))
+                                 sidebar: reservedFrame, primaryTop: primary.frame.maxY))
     }
 
     private func configurePin() {
@@ -784,7 +942,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             room.stop()
             return
         }
-        if let screen = window.screen, window.frame.width > widthLimit(screen) { show(focus: false) }
+        if !inbox.mini, let screen = window.screen, window.frame.width > widthLimit(screen) { show(focus: false) }
         updateWindowSpace()
         dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self, !self.inbox.needsWindowAccess else { return }
@@ -814,11 +972,16 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
                                     height: max(0, surface.bounds.height - 32))
     }
     private func widthLimit(_ screen: NSScreen) -> CGFloat {
-        let available = screen.visibleFrame.width - 16
+        let available = screen.visibleFrame.width - 2 * SidebarSpace.gap
+        if inbox.mini { return available - MiniRail.size.width - SidebarSpace.gap }
         return inbox.pinned ? min(available, max(360, available - 220)) : available
     }
     func resizeDrawer(_ width: CGFloat) {
         guard expanded, let screen = window.screen else { return }
+        let atMinimum = !inbox.mini && width <= 360
+        if inbox.atMinimum != atMinimum { inbox.atMinimum = atMinimum }
+        let pending = !inbox.mini && width < ResizeHandle.compactThreshold
+        if inbox.willMinimize != pending { inbox.willMinimize = pending }
         let newWidth = min(max(360, width.rounded()), widthLimit(screen))
         guard newWidth != window.frame.width else { return }
         var rect = window.frame
@@ -843,7 +1006,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         status.button?.action = #selector(toggle)
         status.button?.toolTip = tr("Show or hide PRadar")
         inbox.badge = { [weak self] count in self?.status.button?.title = " \(count)" }
-        for panel in [window, grip] {
+        for panel in [window, grip, rail] {
             panel.level = .floating
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             panel.hidesOnDeactivate = false
@@ -860,7 +1023,24 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         grip.becomesKeyOnlyIfNeeded = true
         window.title = "PRadar"
         window.dismiss = { [weak self] in self?.hide() }
-        let clip = NSView()
+        let railArea = HoverArea(frame: CGRect(origin: .zero, size: MiniRail.size))
+        railArea.hover = { [weak self] in self?.trackHover($0, rail: true) }
+        rail.contentView = railArea
+        rail.becomesKeyOnlyIfNeeded = true
+        let material = NSVisualEffectView(frame: railArea.bounds)
+        material.material = .hudWindow
+        material.state = .active
+        material.wantsLayer = true
+        material.layer?.cornerRadius = 16
+        material.layer?.masksToBounds = true
+        material.layer?.borderWidth = 1
+        material.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
+        railArea.addSubview(material)
+        let icons = NSHostingView(rootView: MiniRail(inbox: inbox, select: { [weak self] in self?.selectRail($0) }))
+        icons.frame = material.bounds
+        material.addSubview(icons)
+        let clip = HoverArea()
+        clip.hover = { [weak self] in self?.trackHover($0, rail: false) }
         clip.wantsLayer = true
         clip.layer?.masksToBounds = true
         window.contentView = clip
@@ -877,6 +1057,15 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         surface.addSubview(host)
         host.frame = surface.bounds
         resizeHandle.resize = { [weak self] width in self?.resizeDrawer(width) }
+        resizeHandle.endResize = { [weak self] width, initial in
+            guard let self else { return }
+            self.inbox.atMinimum = false
+            self.inbox.willMinimize = false
+            if !self.inbox.mini, width < ResizeHandle.compactThreshold, let screen = self.window.screen {
+                UserDefaults.standard.set(Double(initial), forKey: "drawerWidth")
+                self.enterMini(on: screen)
+            }
+        }
         resizeHandle.toolTip = tr("Drag to resize. Double-click to reset.")
         surface.addSubview(resizeHandle)
         #if !DRAWER_TEST
@@ -885,7 +1074,10 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         } as Any)
         #endif
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53, self?.expanded == true, self?.inbox.pinned == false { self?.hide(); return nil }
+            if let self, event.keyCode == 53, self.expanded, !self.inbox.pinned || self.inbox.mini {
+                self.hide()
+                return nil
+            }
             return event
         } as Any)
         Trackpad.shared.onGesture = { [weak self] action in self?.handle(action) }
@@ -894,7 +1086,9 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         runDrawerTest()
         #else
         inbox.present = { [weak self] in self?.show() }
-        if !Forge.allCases.contains(where: { $0.linked }) {
+        if inbox.mini, let screen = NSScreen.main {
+            placeRail(on: screen)
+        } else if !Forge.allCases.contains(where: { $0.linked }) {
             inbox.managing = true
             show()
         } else if inbox.pinned {
@@ -925,20 +1119,22 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         Trackpad.shared.stop()
     }
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        if expanded { show(focus: false) } else { placeGrip() }
+        if inbox.mini, let screen = rail.screen ?? NSScreen.main { placeRail(on: screen) }
+        if expanded { show(focus: false) } else if !inbox.mini { placeGrip() }
     }
     func placeGrip() {
+        guard !inbox.mini else { return }
         guard let frame = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
         grip.setFrame(NSRect(x: frame.minX, y: frame.midY - 32, width: 12, height: 64), display: true)
         grip.orderFrontRegardless()
     }
-    @objc func toggle() { if expanded && !inbox.pinned { hide() } else { show() } }
-    func show(focus: Bool = true) {
-        let current = expanded && inbox.pinned ? window.screen : nil
+    @objc func toggle() { if expanded && (!inbox.pinned || inbox.mini) { hide() } else { show() } }
+    func show(focus: Bool = true, on selected: NSScreen? = nil) {
+        let current = selected ?? (inbox.mini ? rail.screen : (expanded && inbox.pinned ? window.screen : nil))
         guard let screen = current ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
-        let frame = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+        let frame = screen.visibleFrame.insetBy(dx: SidebarSpace.gap, dy: 8)
         let width = min(max(360, preferredWidth), widthLimit(screen))
-        let rect = NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height)
+        let rect = NSRect(x: inbox.mini ? rail.frame.maxX + SidebarSpace.gap : frame.minX, y: frame.minY, width: width, height: frame.height)
         grip.orderOut(nil)
         window.setFrame(rect, display: true)
         surface.frame = NSRect(x: expanded ? 0 : -width, y: 0, width: width, height: rect.height)
@@ -949,7 +1145,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         animate(to: 0)
     }
     func hide() {
-        guard expanded, !inbox.pinned else { return }
+        guard expanded, !inbox.pinned || inbox.mini else { return }
         inbox.drawerHidden.send()
         expanded = false
         animate(to: -window.frame.width)

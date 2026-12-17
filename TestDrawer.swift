@@ -126,17 +126,17 @@ extension Delegate {
         let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
         let visible = CGRect(x: 50, y: 0, width: 1550, height: 975)
         let space = SidebarSpace(screen: screen, visible: visible,
-                                 sidebar: CGRect(x: 58, y: 8, width: 490, height: 959), primaryTop: 1000)
-        precondition(space.work.minY == 25 && space.left == 556)
-        precondition(space.adjusted(space.work) == CGRect(x: 556, y: 25, width: 1044, height: 975))
+                                 sidebar: CGRect(x: 54, y: 8, width: 490, height: 959), primaryTop: 1000)
+        precondition(space.work.minY == 25 && space.left == 548)
+        precondition(space.adjusted(space.work) == CGRect(x: 548, y: 25, width: 1052, height: 975))
         precondition(space.adjusted(CGRect(x: 70, y: 45, width: 600, height: 460)) ==
-                     CGRect(x: 556, y: 45, width: 600, height: 460))
+                     CGRect(x: 548, y: 45, width: 600, height: 460))
         precondition(space.adjusted(CGRect(x: 600, y: 45, width: 600, height: 460)) == nil)
         precondition(space.adjusted(CGRect(x: -1200, y: 45, width: 1300, height: 460)) == nil)
         let second = SidebarSpace(screen: screen.offsetBy(dx: -1600, dy: 100),
                                   visible: visible.offsetBy(dx: -1600, dy: 100),
-                                  sidebar: CGRect(x: -1542, y: 108, width: 360, height: 959), primaryTop: 1000)
-        precondition(second.work.minY == -75 && second.adjusted(second.work)?.minX == -1174)
+                                  sidebar: CGRect(x: -1546, y: 108, width: 360, height: 959), primaryTop: 1000)
+        precondition(second.work.minY == -75 && second.adjusted(second.work)?.minX == -1182)
         let shifted = space.adjusted(space.work)!
         let record = WindowRoom.Placement(original: space.work, applied: shifted)
         let moved = shifted.offsetBy(dx: -70, dy: 0)
@@ -150,6 +150,7 @@ extension Delegate {
 
     func runDrawerTest() {
         testSidebarSpace()
+        inbox.mini = false
         inbox.pinned = false
         let lang = Bundle.main.preferredLocalizations.first!
         if let expected = ProcessInfo.processInfo.environment["EXPECTED_LANG"] {
@@ -262,7 +263,7 @@ extension Delegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             guard self.expanded, self.window.isVisible,
                   let screen = self.window.screen,
-                  abs(self.window.frame.minX - screen.visibleFrame.minX - 8) < 1,
+                  abs(self.window.frame.minX - screen.visibleFrame.minX - 4) < 1,
                   self.surface.frame.minX == 0 else { print("Open failed"); exit(1) }
             print("Left drawer visible", self.window.frame)
             if ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] != nil {
@@ -308,6 +309,36 @@ extension Delegate {
             handle.mouseDown(with: event(.leftMouseDown, 634, clicks: 2))
             precondition(self.window.frame.width == 490 && self.preferredWidth == 490)
             print("Width drag, persistence, left alignment and double-click reset passed")
+            handle.mouseDown(with: event(.leftMouseDown, 484))
+            handle.mouseDragged(with: event(.leftMouseDragged, 311))
+            precondition(self.inbox.willMinimize)
+            handle.mouseUp(with: event(.leftMouseUp, 311))
+            precondition(self.inbox.mini && Inbox().mini && self.rail.isVisible && !self.window.isVisible)
+            let railFrame = self.rail.frame
+            precondition(railFrame.minX == origin && railFrame.width == 46 && railFrame.maxY == screen.visibleFrame.maxY - 8)
+            precondition(self.preferredWidth == 490 && !self.grip.isVisible)
+            if let dir = ProcessInfo.processInfo.environment["PREVIEW_DIR"], let view = self.rail.contentView {
+                view.layoutSubtreeIfNeeded()
+                let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try! bitmap.representation(using: .png, properties: [:])!.write(
+                    to: URL(fileURLWithPath: dir).appendingPathComponent("rail-" + lang + ".png"))
+            }
+            self.evaluateHover(at: CGPoint(x: railFrame.midX, y: railFrame.midY))
+            precondition(self.expanded && self.window.frame.minX == railFrame.maxX + 4)
+            precondition(self.window.frame.width == 490 && self.reservedFrame == railFrame)
+            self.evaluateHover(at: CGPoint(x: self.window.frame.midX, y: self.window.frame.midY))
+            precondition(self.expanded)
+            self.selectRail(.accounts)
+            precondition(self.inbox.managing)
+            self.selectRail(.events)
+            precondition(!self.inbox.managing)
+            self.evaluateHover(at: CGPoint(x: screen.frame.maxX, y: screen.frame.minY))
+            precondition(!self.expanded && self.rail.isVisible)
+            self.selectRail(.expand)
+            precondition(!self.inbox.mini && !Inbox().mini && self.expanded && !self.rail.isVisible)
+            precondition(self.window.frame.minX == origin && self.window.frame.width == 490)
+            print("Compact mode, hover, queue shortcuts and previous width passed")
             stroke(0.5, 0.25)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 guard !self.expanded, !self.window.isVisible, self.grip.isVisible else { print("Close failed"); exit(2) }

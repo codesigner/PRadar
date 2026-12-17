@@ -3,6 +3,7 @@ import ApplicationServices
 
 // Accessibility and the window server use a top-left origin on the primary display.
 struct SidebarSpace: Equatable {
+    static let gap: CGFloat = 4
     let display: CGRect
     let work: CGRect
     let left: CGFloat
@@ -10,7 +11,7 @@ struct SidebarSpace: Equatable {
     init(screen: CGRect, visible: CGRect, sidebar: CGRect, primaryTop: CGFloat) {
         display = CGRect(x: screen.minX, y: primaryTop - screen.maxY, width: screen.width, height: screen.height)
         work = CGRect(x: visible.minX, y: primaryTop - visible.maxY, width: visible.width, height: visible.height)
-        left = sidebar.maxX + 8
+        left = sidebar.maxX + Self.gap
     }
 
     func adjusted(_ frame: CGRect) -> CGRect? {
