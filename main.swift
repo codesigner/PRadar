@@ -140,6 +140,7 @@ final class Inbox: ObservableObject {
         didSet { UserDefaults.standard.set(mini, forKey: "miniRail") }
     }
     let railSelection = PassthroughSubject<RailAction, Never>()
+    @Published var narrow = false
     @Published var atMinimum = false
     @Published var willMinimize = false
     var pinChanged: () -> Void = {}
@@ -431,91 +432,157 @@ final class Inbox: ObservableObject {
     }
 }
 
+struct RepositoryLine: View {
+    let forge: Forge
+    let repo: String
+    let number: Int
+    var body: some View {
+        HStack(spacing: 5) {
+            ForgeIcon(forge: forge, size: 14)
+            Text(verbatim: repo).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: "#\(number)").fixedSize().fontWeight(.semibold)
+        }.font(.callout).foregroundStyle(.secondary).help("\(repo) #\(number)")
+    }
+}
+
 struct Card: View {
     @ObservedObject var inbox: Inbox
     let e: Event
     @State private var hovered = false
     var done: Bool { inbox.handled(e) }
-    var metadata: some View {
+    private var badge: some View {
+        HStack(spacing: 5) {
+            Image(systemName: e.style.0)
+            Text(eventName(e.kind))
+        }.lineLimit(1).fixedSize().foregroundStyle(e.style.1)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(e.style.1.opacity(0.1), in: Capsule())
+    }
+    private var timestamp: some View {
         let date = Date(timeIntervalSince1970: Double(e.time))
-        return HStack {
-                Label(eventName(e.kind), systemImage: e.style.0).foregroundStyle(e.style.1)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(e.style.1.opacity(0.1), in: Capsule())
-                ForgeIcon(forge: e.forge)
-                Text(verbatim: "\(e.repo) #\(e.number)").lineLimit(1).truncationMode(.middle)
-                Spacer()
-                if e.state == "closed" { Text(tr("Closed")) }
-                if done {
-                    Text(tr("Done")).foregroundStyle(.secondary)
-                    Text(date, style: .date).help(tr("Event time") + " " + date.formatted())
-                } else {
-                    Text(tr("Waiting")).foregroundStyle(.secondary)
-                    Text(date, style: .relative).help(date.formatted()).monospacedDigit()
-                }
-            }.font(.system(size: 12, weight: .medium))
+        return HStack(spacing: 5) {
+            Text(done ? tr("Done") : tr("Waiting")).foregroundStyle(.secondary)
+            if done { Text(date, format: .dateTime.year().month(.twoDigits).day()) }
+            else { Text(date, style: .relative).monospacedDigit() }
+        }.lineLimit(1).minimumScaleFactor(0.9).help(tr("Event time") + " " + date.formatted())
+    }
+    private var repository: some View {
+        RepositoryLine(forge: e.forge, repo: e.repo, number: e.number)
+    }
+    @ViewBuilder private var closed: some View {
+        if e.state == "closed" { Text(tr("Closed")).foregroundStyle(.secondary).fixedSize() }
+    }
+    @ViewBuilder var metadata: some View {
+        if inbox.narrow {
+            HStack(spacing: 6) { badge; Spacer(minLength: 0); timestamp }
+            HStack(spacing: 6) { repository; Spacer(minLength: 0); closed }
+        } else {
+            HStack(spacing: 8) {
+                badge
+                repository
+                Spacer(minLength: 0)
+                closed
+                timestamp.fixedSize()
+            }
+        }
+    }
+    @ViewBuilder private var action: some View {
+        if e.answered {
+            Label(e.kind == "评论提及" ? tr("Handled by approval") : tr("Review submitted"), systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green).fixedSize()
+        } else {
+            Button(done ? tr("Reopen") : tr("Mark done")) { inbox.toggle(e) }.controlSize(.small).fixedSize()
+        }
     }
     var footer: some View {
-        let byline = tr("Author") + " " + e.author + (e.actor.isEmpty ? "" : "  ·  \(e.actor) → \(e.target)")
-        return HStack {
-                Text(byline)
-                    .lineLimit(1).foregroundStyle(.secondary)
-                Spacer()
-                if e.answered {
-                    Label(e.kind == "评论提及" ? tr("Handled by approval") : tr("Review submitted"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                } else {
-                    Button(done ? tr("Reopen") : tr("Mark done")) { inbox.toggle(e) }.controlSize(.small)
+        let author = tr("Author") + " " + e.author
+        let relation = e.actor.isEmpty ? "" : "\(e.actor) → \(e.target)"
+        let byline = author + (relation.isEmpty ? "" : "  ·  " + relation)
+        return ViewThatFits(in: .horizontal) {
+            HStack {
+                Text(verbatim: byline).foregroundStyle(.secondary).fixedSize()
+                Spacer(minLength: 6)
+                action
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(verbatim: author).lineLimit(1).foregroundStyle(.secondary).help(author)
+                    Spacer(minLength: 4)
+                    action
                 }
-            }.font(.callout)
+                if !relation.isEmpty {
+                    HStack(spacing: 4) {
+                        Text(verbatim: e.actor).truncationMode(.middle)
+                        Image(systemName: "arrow.right").font(.caption2)
+                        Text(verbatim: e.target).truncationMode(.middle)
+                    }.lineLimit(1).foregroundStyle(.secondary).help(relation)
+                }
+            }
+        }.font(.callout)
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            metadata
+        VStack(alignment: .leading, spacing: inbox.narrow ? 6 : 8) {
+            metadata.font(.system(size: 12, weight: .medium))
             Button {
                 if let link = e.link { NSWorkspace.shared.open(link) }
             } label: {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(e.title).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
-                    Image(systemName: "arrow.up.right").font(.caption)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(e.title).font(.system(size: inbox.narrow ? 14 : 15, weight: .semibold))
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "arrow.up.right").font(.caption).fixedSize()
                 }.foregroundColor(hovered ? .accentColor : .primary)
             }.buttonStyle(.plain).onHover { hovered = $0 }.help(tr("Open in browser"))
             if let excerpt = e.excerpt { Text(excerpt).lineLimit(3).foregroundStyle(.secondary) }
             footer
-        }.padding(14).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        }.padding(inbox.narrow ? 11 : 14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.07)))
     }
 }
 
 struct RosterCard: View {
     let pr: RosterPR
+    let narrow: Bool
     var body: some View {
         let date = Date(timeIntervalSince1970: Double(pr.updated))
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                ForgeIcon(forge: pr.forge)
-                Text(verbatim: "\(pr.repo) #\(pr.number)").lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Text(tr("Updated"))
-                Text(date, style: .date).help(date.formatted())
+        let author = tr("Author") + " " + pr.author
+        VStack(alignment: .leading, spacing: narrow ? 7 : 9) {
+            HStack(spacing: 6) {
+                RepositoryLine(forge: pr.forge, repo: pr.repo, number: pr.number)
+                Spacer(minLength: 0)
+                if !narrow {
+                    Text(tr("Updated")).fixedSize()
+                    Text(date, style: .date).fixedSize().help(date.formatted())
+                }
             }.font(.callout).foregroundStyle(.secondary)
             Button {
                 if let url = URL(string: pr.url), pr.forge.accepts(url) {
                     NSWorkspace.shared.open(url)
                 }
             } label: {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(pr.title).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
-                    Image(systemName: "arrow.up.right").font(.caption)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(pr.title).font(.system(size: narrow ? 14 : 15, weight: .semibold))
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "arrow.up.right").font(.caption).fixedSize()
                 }
             }.buttonStyle(.plain).help(tr("Open PR in browser"))
-            HStack {
+            HStack(spacing: 6) {
                 Label(pr.source, systemImage: pr.groups.isEmpty ? "person.fill" : "person.2.fill")
                     .foregroundStyle(pr.groups.isEmpty ? Color.blue : Color.purple)
-                Text(tr("Author") + " " + pr.author).foregroundStyle(.secondary)
-                Spacer()
-                if pr.reviewed { Label(tr("Reviewed"), systemImage: "checkmark.circle").foregroundStyle(.green) }
+                    .lineLimit(1).help(pr.source)
+                if !narrow { Text(author).lineLimit(1).foregroundStyle(.secondary).help(author) }
+                Spacer(minLength: 0)
+                if pr.reviewed { Label(tr("Reviewed"), systemImage: "checkmark.circle").foregroundStyle(.green).fixedSize() }
             }.font(.callout)
-        }.padding(14)
+            if narrow {
+                HStack(spacing: 5) {
+                    Text(author).lineLimit(1).help(author)
+                    Spacer(minLength: 0)
+                    Text(tr("Updated")).fixedSize()
+                    Text(date, format: .dateTime.year().month(.twoDigits).day()).fixedSize().help(date.formatted())
+                }.font(.callout).foregroundStyle(.secondary)
+            }
+        }.padding(narrow ? 11 : 14)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.07)))
     }
@@ -594,7 +661,11 @@ struct Panel: View {
     @ObservedObject var inbox: Inbox
     let dismiss: () -> Void
     @State private var showingRoster = false
+    #if DRAWER_TEST
+    @State private var tab = ProcessInfo.processInfo.environment["CARD_PREVIEW"] == "done" ? 1 : 0
+    #else
     @State private var tab = 0
+    #endif
     @State private var kind = "全部类型"
     var filtered: [Event] {
         inbox.visibleItems.filter { e in
@@ -633,11 +704,14 @@ struct Panel: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: inbox.narrow ? 9 : 12) {
                 Image(systemName: "tray.full.fill").font(.title).foregroundStyle(Color.accentColor)
                 Text(tr("PRadar")).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
                 if let login = inbox.platform.flatMap({ inbox.names[$0] }) ?? inbox.data?.login {
-                    Text("@" + login).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        Text("@" + login).fixedSize().foregroundStyle(.secondary)
+                        Color.clear.frame(width: 0, height: 1)
+                    }
                 }
                 Spacer()
                 Button { inbox.managing.toggle() } label: {
@@ -656,7 +730,7 @@ struct Panel: View {
                 }
                 Button { inbox.refresh(manual: true) } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(inbox.busy).help(tr("Refresh"))
-            }.buttonStyle(.borderless).padding(.bottom, 15)
+            }.buttonStyle(.borderless).padding(.bottom, inbox.narrow ? 10 : 15)
             if inbox.atMinimum {
                 Label(inbox.willMinimize ? tr("Release for compact mode") : tr("Drag farther left for compact mode"), systemImage: "sidebar.left")
                     .font(.callout.bold()).foregroundStyle(Color.accentColor).padding(.bottom, 10)
@@ -693,20 +767,32 @@ struct Panel: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack { tabs; typeFilter }
-                    VStack(alignment: .trailing, spacing: 8) { tabs; typeFilter }
-                }.padding(.bottom, 10)
+                HStack(spacing: 8) {
+                    tabs
+                    if inbox.narrow {
+                        Menu {
+                            Picker(tr("All types"), selection: $kind) {
+                                ForEach(["全部类型","个人邀请","团队邀请","重新评审","评论提及"], id: \.self) {
+                                    Text(eventName($0)).tag($0)
+                                }
+                            }.pickerStyle(.inline)
+                        } label: {
+                            Image(systemName: kind == "全部类型" ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                                .font(.system(size: 17)).foregroundStyle(kind == "全部类型" ? Color.secondary : Color.accentColor)
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .help(eventName(kind)).accessibilityLabel(eventName(kind))
+                    } else { typeFilter }
+                }.padding(.bottom, 9)
             }
             if !inbox.error.isEmpty {
                 Label(inbox.error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).padding(.bottom, 8)
             }
             HStack {
-                Toggle(tr("Swipe right from the left edge with two fingers"), isOn: Binding(get: { inbox.edgeEnabled }, set: inbox.setEdge))
+                Toggle(inbox.narrow ? tr("Two-finger edge swipe") : tr("Swipe right from the left edge with two fingers"), isOn: Binding(get: { inbox.edgeEnabled }, set: inbox.setEdge))
                     .toggleStyle(.switch).controlSize(.small)
                 Spacer()
                 if inbox.unavailable { Text(tr("Gesture unavailable")).foregroundStyle(.orange) }
-                else if inbox.edgeEnabled { Text(tr("Swipe left to hide")) }
+                else if inbox.edgeEnabled && (!inbox.pinned || inbox.mini) { Text(tr("Swipe left to hide")).fixedSize() }
             }.font(.caption).foregroundStyle(.secondary).padding(.bottom, 9)
                 .help(tr("Gestures are processed on this Mac. Only swipes from the left edge open the panel."))
             Divider()
@@ -720,7 +806,7 @@ struct Panel: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         if showingRoster {
-                            ForEach(inbox.visibleRoster, id: \.prKey) { RosterCard(pr: $0) }
+                            ForEach(inbox.visibleRoster, id: \.prKey) { RosterCard(pr: $0, narrow: inbox.narrow) }
                         } else {
                             ForEach(filtered) { Card(inbox: inbox, e: $0) }
                         }
@@ -738,8 +824,8 @@ struct Panel: View {
                 Text(tr("Every 60s"))
                 Divider().frame(height: 12)
                 Button(tr("Quit")) { NSApp.terminate(nil) }.buttonStyle(.borderless)
-            }.font(.callout).foregroundStyle(.secondary).padding(.top, 10)
-        }.padding(.horizontal, 16).padding(.vertical, 12).frame(minWidth: 360, minHeight: 360)
+            }.font(.callout).lineLimit(1).foregroundStyle(.secondary).padding(.top, 10)
+        }.padding(.horizontal, inbox.narrow ? 12 : 16).padding(.vertical, 12).frame(minWidth: 360, minHeight: 360)
         .onReceive(inbox.railSelection) { action in
             inbox.managing = action == .accounts
             if !inbox.managing {
@@ -967,6 +1053,8 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         (UserDefaults.standard.object(forKey: "drawerWidth") as? Double) ?? ResizeHandle.defaultWidth
     }
     func layoutContent() {
+        let narrow = surface.bounds.width < 460
+        if inbox.narrow != narrow { inbox.narrow = narrow }
         surface.subviews.first?.frame = surface.bounds
         resizeHandle.frame = NSRect(x: surface.bounds.width - 12, y: 16, width: 12,
                                     height: max(0, surface.bounds.height - 32))

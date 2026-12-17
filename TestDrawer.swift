@@ -256,6 +256,26 @@ extension Delegate {
             precondition(!inbox.multiplePlatforms)
             inbox.apply(gitSnapshot)
         }
+        if let preview = ProcessInfo.processInfo.environment["CARD_PREVIEW"] {
+            let now = Int(Date().timeIntervalSince1970)
+            let repo = "open-source-team/observability-and-developer-tools"
+            let previews = ["评论提及", "团队邀请", "个人邀请", "重新评审"].enumerated().map { index, kind in
+                Event(id: "preview-\(index)", kind: kind,
+                      title: index == 1 ? "修复筛选器更新后列表滚动位置丢失的问题" : "Keep selected filters when switching between review queues",
+                      repo: index == 2 ? "example/app" : repo, actor: "developer-with-long-name",
+                      author: "contributor-with-long-name", target: "reviewer-account", url: pr.url,
+                      state: index == 3 ? "closed" : "open", number: 12345 + index,
+                      time: now - 183900 - index * 23635,
+                      excerpt: index == 0 ? "Could you check the empty state and the navigation after switching accounts?" : nil,
+                      answered: preview == "done")
+            }
+            let review = RosterPR(id: "review", repo: repo, title: previews[0].title, author: previews[0].author,
+                                  url: pr.url, number: 98765, updated: now, personal: true, reviewed: true,
+                                  groups: ["Frontend Platform", "Design Systems"])
+            inbox.apply(Snapshot(account: account, login: "reviewer-account", error: "", updated: 0,
+                                 items: previews, roster: [review]))
+            inbox.managing = false
+        }
         precondition(!expanded && grip.isVisible)
         stroke(0.35, 0.65)
         precondition(!expanded && !window.isVisible)
@@ -268,6 +288,9 @@ extension Delegate {
             print("Left drawer visible", self.window.frame)
             if ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] != nil {
                 self.testPasswordTabOrder()
+            }
+            if ProcessInfo.processInfo.environment["CARD_PREVIEW"] == "roster" {
+                self.inbox.railSelection.send(.reviews)
             }
             let origin = self.window.frame.minX
             self.inbox.pinned = true
@@ -282,6 +305,16 @@ extension Delegate {
             self.inbox.pinned = false
             precondition(!Inbox().pinned)
             print("Pinned drawer position, dismissal and persistence passed")
+            func preview(_ suffix: String) {
+                guard let dir = ProcessInfo.processInfo.environment["PREVIEW_DIR"] else { return }
+                self.surface.layoutSubtreeIfNeeded()
+                let bounds = self.surface.bounds
+                let bitmap = self.surface.bitmapImageRepForCachingDisplay(in: bounds)!
+                self.surface.cacheDisplay(in: bounds, to: bitmap)
+                try! bitmap.representation(using: .png, properties: [:])!.write(
+                    to: URL(fileURLWithPath: dir).appendingPathComponent(lang + suffix + ".png"))
+            }
+            preview("-wide")
             let handle = self.resizeHandle
             func event(_ type: NSEvent.EventType, _ x: CGFloat, clicks: Int = 1) -> NSEvent {
                 NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 120), modifierFlags: [],
@@ -292,18 +325,14 @@ extension Delegate {
             handle.mouseDown(with: event(.leftMouseDown, self.window.frame.width - 6))
             handle.mouseDragged(with: event(.leftMouseDragged, 100))
             precondition(self.window.frame.width == 360 && self.window.frame.minX == origin)
-            if let dir = ProcessInfo.processInfo.environment["PREVIEW_DIR"] {
-                self.surface.layoutSubtreeIfNeeded()
-                let bounds = self.surface.bounds
-                let bitmap = self.surface.bitmapImageRepForCachingDisplay(in: bounds)!
-                self.surface.cacheDisplay(in: bounds, to: bitmap)
-                try! bitmap.representation(using: .png, properties: [:])!.write(
-                    to: URL(fileURLWithPath: dir).appendingPathComponent(lang + ".png"))
-            }
+            self.inbox.atMinimum = false
+            self.inbox.willMinimize = false
+            precondition(self.inbox.narrow)
+            preview("")
             handle.mouseDragged(with: event(.leftMouseDragged, 634))
             handle.mouseUp(with: event(.leftMouseUp, 634))
             precondition(self.window.frame.width == 640 && self.surface.frame.width == 640)
-            precondition(self.preferredWidth == 640 && self.window.frame.minX == origin)
+            precondition(self.preferredWidth == 640 && self.window.frame.minX == origin && !self.inbox.narrow)
             self.show()
             precondition(self.window.frame.width == 640 && handle.frame.maxX == 640)
             handle.mouseDown(with: event(.leftMouseDown, 634, clicks: 2))
