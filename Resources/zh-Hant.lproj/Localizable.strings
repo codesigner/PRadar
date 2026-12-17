@@ -80,5 +80,9 @@
 "Sign in again to save new tokens locally." = "請重新登入以在本機儲存新權杖。";
 "Could not change token protection. Your previous storage setting is unchanged." = "切換失敗，已保留原本的憑證儲存方式。";
 "One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again." = "兩個帳號共用一把金鑰。關閉保護後，權杖會以明文儲存。啟動時若拒絕授權，需重新登入。";
-"Enter the public PRadar client ID for this server. Never paste a client secret." = "請輸入此伺服器上 PRadar 的公開 Client ID，可向管理員索取。請勿貼上 Client Secret。";
-"Continue in browser" = "在瀏覽器中繼續";
+"Sign in to Gitea to find PRadar. Authorization will open in your default browser." = "請登入 Gitea，PRadar 會尋找已有的應用程式，再開啟預設瀏覽器供你授權。";
+"Applications" = "返回應用程式設定";
+"Could not open Gitea settings. Click Applications to retry." = "無法開啟 Gitea 設定，請按「返回應用程式設定」重試。";
+"Review the PRadar settings below and confirm creation on Gitea. PRadar will continue automatically." = "已填入 PRadar 的公開應用程式設定。請核對並在 Gitea 中確認建立，隨後會自動繼續。";
+"Open the PRadar public application with callback http://127.0.0.1/ or ask your administrator to enable sign-in." = "請選擇回呼網址為 http://127.0.0.1/ 的 PRadar 公開應用程式，或請管理員啟用登入。";
+"Find PRadar in Gitea" = "在 Gitea 中尋找 PRadar";

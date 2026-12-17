@@ -41,7 +41,7 @@ Public repositories are the default. Enabling private repositories requests GitH
 
 Enter a trusted hostname such as `git.example.org`, optionally with a port. PRadar supports HTTPS servers hosted at the domain root. Sign out before changing servers.
 
-- Choose **Sign in with Gitea** or press Return. PRadar looks up the server’s OAuth client ID and opens your browser for approval.
+- Choose **Sign in with Gitea**. If the server publishes a PRadar registration, the browser opens for authorization. Otherwise, sign in to the temporary Gitea settings window. PRadar finds an existing public app or fills out a registration for you to review and submit. Authorization continues in your default browser. You may need to sign in there too.
 - To use a personal access token, expand **Advanced**. Grant only `read:user`, `read:organization`, `read:repository`, and `read:issue`.
 
 By default PRadar encrypts GitHub and Gitea sessions together with AES-256-GCM. Only the random key is stored in macOS Keychain. After migration PRadar reads it once at launch and keeps it in memory until quit. Refreshes never request Keychain access. The first upgrade may still prompt separately for each old account. PRadar checks the new file before attempting to remove old credentials.
@@ -108,32 +108,17 @@ The distributor configures OAuth once. End users do not need to register an app.
 | Setting | Purpose |
 | --- | --- |
 | `GITHUB_CLIENT_ID` | Override PRadar’s public GitHub client ID. Enable Device Flow for your OAuth app. |
-| `GITEA_HOST` and `GITEA_CLIENT_ID` | Enable browser login for a specific instance. Register a public PKCE client with the redirect URI `http://127.0.0.1/`. |
 | `SIGNING_IDENTITY` | Select a signing identity. The default is ad hoc signing. Updates may prompt for Keychain access again. |
-
-Never bundle a client secret. Other Gitea servers can still use personal access tokens.
 
 #### Gitea browser sign-in
 
-Register PRadar as a public OAuth application on the Gitea instance with the redirect URI `http://127.0.0.1/`. To support fresh installs, serve the following JSON over HTTPS at `/.well-known/pradar.json` on that host. Replace the placeholder with the public client ID. This is a PRadar convention that requires server configuration.
+PRadar ships a single installer. It never requires typing a client ID. For first-time setup the temporary WebKit window uses a separate, nonpersistent data store. PRadar checks the selected host’s standard Gitea application settings for a public app named **PRadar** with the callback `http://127.0.0.1/`. It reads the public ID and remembers it by host and port after successful authorization. To repeat setup, choose **Advanced → Find PRadar in Gitea**.
+
+For instances that restrict registration or customize the settings page, an administrator can register a public PKCE client once and publish its public ID over HTTPS at `/.well-known/pradar.json`. Serve the following JSON without authentication or redirects. This optional PRadar convention skips the settings window. Never publish a client secret.
 
 ```json
 {"client_id":"YOUR_PUBLIC_CLIENT_ID"}
 ```
-
-The file must be accessible without authentication or redirects. PRadar reads only the client ID, never an alternative authorization URL. Discovery runs when you choose browser sign-in, unless the client ID is already configured in the build or preferences.
-
-If you cannot publish the file, an administrator can provision `~/Library/Application Support/PRadar/oauth-clients.json` on each Mac. For example, `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` applies only to that exact host and port. It does not prefill a server. When the endpoint returns 404, PRadar checks this local mapping. Keep passwords, tokens, and client secrets out of both files.
-
-If discovery is unavailable, paste the public PRadar **Client ID** from your administrator into the sign-in form. PRadar remembers it for that host and port after successful authorization. Use **Advanced** to change the ID or sign in with a token.
-
-For a private installer that works on a clean Mac, run the following after building the standard app. Supply a JSON object mapping hostnames (including any nonstandard port) to public Gitea client UUIDs. Keep this file outside the repository.
-
-```sh
-PRADAR_GITEA_CLIENTS=/path/to/oauth-clients.json ./package-dmg.sh
-```
-
-The separate `-configured.dmg` matches the entered server by SHA-256 digest and leaves the server field blank. Recipients can inspect the public IDs and guess hostnames from the digests. Distribute this image privately. The standard app and DMG remain unchanged.
 
 ### Source and credits
 

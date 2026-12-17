@@ -5,7 +5,6 @@ import json
 import re
 import secrets
 import time
-from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -123,9 +122,6 @@ def github_login(client_id, send, private):
     raise TimeoutError()
 
 
-CLIENTS_FILE = Path.home() / "Library/Application Support/PRadar/oauth-clients.json"
-
-
 def gitea_client_id(host):
     """Discover a public identifier only. All OAuth URLs and scopes stay app-controlled."""
     api_root(host)
@@ -146,15 +142,6 @@ def gitea_client_id(host):
         if error.code not in (301, 302, 303, 307, 308, 401, 403, 404, 410):
             raise
     except (ValueError, RecursionError):
-        pass
-    # An optional per-Mac mapping is never used to select or prefill a host.
-    try:
-        with CLIENTS_FILE.open("rb") as source:
-            clients = json.loads(source.read(65537))
-        value = clients.get(host) if isinstance(clients, dict) else None
-        if valid_client_id(value):
-            return value
-    except (OSError, ValueError, RecursionError):
         pass
     raise RuntimeError("discovery")
 

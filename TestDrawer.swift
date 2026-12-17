@@ -1,3 +1,4 @@
+@preconcurrency import WebKit
 import CryptoKit
 import AppKit
 
@@ -107,16 +108,15 @@ extension Delegate {
         UserDefaults.standard.set("git.example.org", forKey: "giteaHost")
         precondition(Forge.gitea.accepts(URL(string: "https://git.example.org/o/r")!))
         precondition(!Forge.gitea.accepts(URL(string: "https://git.example.org:3000/o/r")!))
-        let id = UUID().uuidString
-        let clients = ["6eaf460465771ff2d06a1d7090e56ece885906f6cad7a8c87fe28c6eb305aebd": id]
-        precondition(Forge.configuredID("https://Git.Example.org:443/", clients: clients) == id)
-        precondition(Forge.configuredID("git.example.org:3000", clients: clients) == nil)
-        precondition(Forge.configuredID("other.example.org", clients: clients) == nil)
-        precondition(Forge.publicID("  " + id + " ") == id && Forge.publicID("invalid") == nil)
-        let setup = Inbox()
-        setup.authorizing = .gitea
-        setup.receive(["failure": "discovery"], from: .gitea)
-        precondition(setup.needsClient && setup.problems[.gitea] == nil && setup.authorizing == nil)
+        let path = "/user/settings/applications"
+        for (url, valid) in [("https://git.example.org" + path, true),
+                             ("https://git.example.org" + path + "/oauth2/12", true),
+                             ("https://git.example.org/user/login", false),
+                             ("https://other.example.org" + path, false),
+                             ("https://git.example.org:3000" + path, false),
+                             ("http://git.example.org" + path, false)] {
+            precondition(GiteaSetup.settingsURL(URL(string: url)!, host: Forge.gitea.host) == valid)
+        }
         try! testSessionCache()
         let model = Inbox()
         let pr = RosterPR(id: "pr", repo: "o/r", title: "Example", author: "bob", url: "https://git.example.org/o/r/pulls/1",
@@ -221,8 +221,79 @@ extension Delegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 guard !self.expanded, !self.window.isVisible, self.grip.isVisible else { print("Close failed"); exit(2) }
                 print("Drawer closed and grip restored")
-                exit(0)
+                SetupPageTests.run()
             }
+        }
+    }
+}
+
+private final class SetupPageTests: NSObject, WKNavigationDelegate {
+    private let page = WKWebView()
+    private let host = "git.example.org"
+    private var cases: [(String,String,String)] = []
+    private static var running: SetupPageTests?
+
+    static func run() {
+        running = SetupPageTests()
+        running?.start()
+    }
+
+    private func start() {
+        let base = GiteaSetup.path
+        let app = UUID().uuidString
+        let form = """
+        <details><form method="post" action="\(base)/oauth2">
+        <input name="application_name"><textarea name="redirect_uris"></textarea>
+        <input type="checkbox" name="confidential_client" checked></form></details>
+        """
+        let edit = """
+        <input readonly id="client-id" value="\(app)">
+        <input name="application_name" value="PRadar">
+        <textarea name="redirect_uris">http://127.0.0.1/</textarea>
+        <input type="checkbox" name="confidential_client">
+        """
+        let link = """
+        <div class="flex-item"><div class="flex-item-title">PRadar</div>
+        <a href="\(base)/oauth2/7">Edit</a></div>
+        """
+        cases = [(base, link + form, "edit:7"),
+                 (base, form, "review"),
+                 (base + "/oauth2", edit, app),
+                 (base + "/oauth2/7", edit, app),
+                 (base + "/oauth2/7", edit.replacingOccurrences(of: "127.0.0.1", with: "example.org"), ""),
+                 (base + "/oauth2/7", edit.replacingOccurrences(of: "<input type=", with: "<input checked type="), ""),
+                 ("/user/login", edit, "")]
+        page.navigationDelegate = self
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { print("WebKit fixture timeout"); exit(4) }
+        next()
+    }
+
+    private func next() {
+        guard let (path, html, _) = cases.first else {
+            print("Gitea setup pages passed")
+            exit(0)
+        }
+        page.loadHTMLString(html, baseURL: URL(string: "https://" + host + path))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let expected = cases.removeFirst().2
+        let script = """
+        (() => {
+            const result = \(GiteaSetup.script(host: host));
+            if (result === 'review' && (!document.querySelector('details').open ||
+                document.querySelector('input').value !== 'PRadar' ||
+                document.querySelector('textarea').value !== 'http://127.0.0.1/' ||
+                document.querySelector('input[type=checkbox]').checked)) return 'invalid';
+            return result;
+        })()
+        """
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+            guard (try? result.get()) as? String == expected else {
+                print("WebKit fixture failed", expected, result)
+                exit(3)
+            }
+            self.next()
         }
     }
 }

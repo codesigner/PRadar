@@ -80,5 +80,9 @@
 "Sign in again to save new tokens locally." = "Sign in again to save new tokens locally.";
 "Could not change token protection. Your previous storage setting is unchanged." = "Could not change token protection. Your previous storage setting is unchanged.";
 "One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again." = "One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.";
-"Enter the public PRadar client ID for this server. Never paste a client secret." = "Enter the public PRadar client ID for this server. Never paste a client secret.";
-"Continue in browser" = "Continue in browser";
+"Sign in to Gitea to find PRadar. Authorization will open in your default browser." = "Sign in to Gitea to find PRadar. Authorization will open in your default browser.";
+"Applications" = "Applications";
+"Could not open Gitea settings. Click Applications to retry." = "Could not open Gitea settings. Click Applications to retry.";
+"Review the PRadar settings below and confirm creation on Gitea. PRadar will continue automatically." = "Review the PRadar settings below and confirm creation on Gitea. PRadar will continue automatically.";
+"Open the PRadar public application with callback http://127.0.0.1/ or ask your administrator to enable sign-in." = "Open the PRadar public application with callback http://127.0.0.1/ or ask your administrator to enable sign-in.";
+"Find PRadar in Gitea" = "Find PRadar in Gitea";

@@ -41,7 +41,7 @@ PRadar 把 **GitHub 和 Gitea 的 PR** 汇总到 macOS 菜单栏。双指从触�
 
 输入你信任的服务器域名，例如 `git.example.org`，可带端口。仅支持 HTTPS 和根路径部署。切换服务器前请先退出登录。
 
-- 选择「使用 Gitea 登录」或按回车。PRadar 会查找该站点的 OAuth 客户端标识，并打开浏览器供你确认授权。
+- 选择「使用 Gitea 登录」。服务器已发布 PRadar 登录配置时，会直接打开浏览器授权。否则，请在临时打开的 Gitea 设置窗口中登录。PRadar 会查找已有的公开应用，找不到时会预填注册表单，等你核对并确认创建。随后在默认浏览器中授权，浏览器可能需要再次登录。
 - 使用个人访问令牌时，展开「高级选项」。建议只授予 `read:user`、`read:organization`、`read:repository` 和 `read:issue`。
 
 PRadar 默认使用 AES-256-GCM 加密 GitHub 和 Gitea 的会话，macOS 钥匙串只保存一把随机密钥。迁移完成后，每次启动只读取一次密钥，退出应用时清除内存中的会话和密钥。刷新时无需访问钥匙串。首次升级可能仍需逐个授权读取旧账号，应用校验新文件后才会尝试清理旧凭据。
@@ -108,32 +108,17 @@ build/test-swipe
 | 设置 | 用途 |
 | --- | --- |
 | `GITHUB_CLIENT_ID` | 覆盖 PRadar 的 GitHub 公开客户端标识。自建 OAuth 应用需启用 Device Flow。 |
-| `GITEA_HOST` 和 `GITEA_CLIENT_ID` | 为指定实例启用浏览器登录。注册支持 PKCE 的公开客户端，回调地址为 `http://127.0.0.1/`。 |
 | `SIGNING_IDENTITY` | 指定签名身份。默认为临时签名，更新时可能再次触发钥匙串提示。 |
-
-不要把 Client Secret 打包进应用。其他 Gitea 实例仍可使用个人访问令牌登录。
 
 #### Gitea 浏览器登录
 
-在目标 Gitea 实例上将 PRadar 注册为公开 OAuth 应用，回调地址填写 `http://127.0.0.1/`。要让全新安装的客户端自动发现配置，请在该站点通过 HTTPS 提供 `/.well-known/pradar.json`，将以下示例中的占位符替换为公开 Client ID。这是 PRadar 自定义的约定，需要服务器端配置。
+PRadar 只提供一个安装包，无需手动填写 Client ID。首次配置使用独立的临时 WebKit 窗口，不保留登录状态。PRadar 会在指定服务器的标准 Gitea 应用设置页查找名为 **PRadar**、回调地址为 `http://127.0.0.1/` 的公开应用。读取公开 ID 后，授权成功才会按域名和端口记住它。需要重新查找时，选择「高级选项 → 在 Gitea 中查找 PRadar」。
+
+如果服务器限制用户注册应用、定制了应用设置页面，或希望直接跳转授权，管理员可统一注册支持 PKCE 的公开客户端，并通过 HTTPS 在 `/.well-known/pradar.json` 发布下列 JSON。这是 PRadar 的可选约定，文件应允许匿名访问且不重定向。请勿发布 Client Secret。
 
 ```json
 {"client_id":"YOUR_PUBLIC_CLIENT_ID"}
 ```
-
-该文件应允许匿名访问且不重定向。PRadar 只读取客户端标识，授权地址始终指向输入的站点。用户选择浏览器登录时才查询配置。如果构建或偏好设置中已有对应标识，则直接使用。
-
-如果无法发布此文件，管理员也可在每台 Mac 上配置 `~/Library/Application Support/PRadar/oauth-clients.json`。例如 `{"git.example.org":"YOUR_PUBLIC_CLIENT_ID"}` 仅匹配对应的域名和端口，不会预填服务器。站点返回 404 时，PRadar 会查找本机映射。两个文件都不要包含密码、令牌或 Client Secret。
-
-自动发现不可用时，可在登录页粘贴管理员提供的 PRadar 公开 **Client ID**。授权成功后，应用按域名和端口记住这个 ID。在「高级选项」中可更换 ID 或改用个人令牌登录。
-
-如需面向特定服务器的专用安装包，先构建通用版，再执行以下命令。JSON 文件使用域名（含非标准端口）作为键，以 Gitea 公开客户端 UUID 作为值，保存在仓库外。
-
-```sh
-PRADAR_GITEA_CLIENTS=/path/to/oauth-clients.json ./package-dmg.sh
-```
-
-单独生成的 `-configured.dmg` 使用 SHA-256 摘要匹配输入的服务器，不预填域名。接收者能看到公开 ID，也可能通过猜测域名匹配摘要。请仅在内部分享此包。通用版应用及 DMG 保持不变。
 
 ### 源码与致谢
 

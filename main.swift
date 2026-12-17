@@ -65,7 +65,7 @@ final class Inbox: ObservableObject {
     @Published var codes: [Forge:String] = [:]
     @Published var authorizing: Forge?
     @Published var managing = false
-    @Published var needsClient = false
+    private var setup: GiteaSetup?
     @Published var workers: [Forge:Worker] = [:]
     @Published var done = Set<String>()
     var snapshots: [Forge:Snapshot] = [:]
@@ -175,7 +175,24 @@ final class Inbox: ObservableObject {
         UserDefaults.standard.set(Array(local), forKey: key)
         combine()
     }
+    func openSetup() {
+        let host = Forge.gitea.host
+        guard authorizing == nil, !host.isEmpty else { return }
+        problems[.gitea] = nil
+        authorizing = .gitea
+        managing = true
+        let guide = GiteaSetup(host: host) { [weak self] client in
+            guard let self else { return }
+            self.setup = nil
+            self.authorizing = nil
+            guard let client, Forge.gitea.host == host else { self.present(); return }
+            self.connect(.gitea, false, clientID: client)
+        }
+        setup = guide
+        guide.show()
+    }
     func cancel(_ forge: Forge) {
+        if forge == .gitea { setup?.close(); setup = nil }
         workers.removeValue(forKey: forge)?.stop()
         if authorizing == forge { authorizing = nil }
         codes[forge] = nil
@@ -249,7 +266,6 @@ final class Inbox: ObservableObject {
                 cancel(forge); pauseStorage(forge, error); return
             }
             if forge == .gitea {
-                needsClient = false
                 if let id = workers[forge]?.suppliedClientID, session["client_id"] as? String == id {
                     var clients = UserDefaults.standard.dictionary(forKey: "giteaClientIDs") as? [String:String] ?? [:]
                     clients[forge.host] = id
@@ -276,8 +292,8 @@ final class Inbox: ObservableObject {
         } else {
             let failure = message["failure"] as? String ?? "network"
             if wasLogin && forge == .gitea && failure == "discovery" {
-                needsClient = true
-                problems[forge] = nil
+                openSetup()
+                return
             } else {
                 problems[forge] = problem(failure)
             }

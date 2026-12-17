@@ -3,8 +3,6 @@ import hashlib
 import json
 import threading
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -73,26 +71,21 @@ class LoginTests(unittest.TestCase):
         self.assertIsInstance(opener.call_args.args[0], s.BlockRedirect)
 
     @patch("service.build_opener")
-    def test_missing_configuration_and_local_fallback(self, opener):
+    def test_missing_configuration_starts_guided_setup(self, opener):
         opener.return_value.open.side_effect = HTTPError("https://git.example.org", 404, "", {}, None)
-        with TemporaryDirectory() as tmp, patch.object(s, "CLIENTS_FILE", Path(tmp)/"clients.json"):
-            s.CLIENTS_FILE.write_text(json.dumps({GITEA:"local-id"}))
-            self.assertEqual(s.gitea_client_id(GITEA), "local-id")
-            for other in ("other.example.org", GITEA+":3000"):
-                with self.assertRaisesRegex(RuntimeError, "discovery"):
-                    s.gitea_client_id(other)
+        with self.assertRaisesRegex(RuntimeError, "discovery"):
+            s.authorize(dict(host=GITEA, login=True), self.fail)
 
     @patch("service.build_opener")
     def test_discovery_ignores_invalid_config(self, opener):
         reply = opener.return_value.open.return_value.__enter__.return_value
         reply.status = 200
-        with TemporaryDirectory() as tmp, patch.object(s, "CLIENTS_FILE", Path(tmp)/"absent"):
-            for data in [b"<html>", b'{"client_id":123}', b'{"client_id":"a&scope=all"}',
-                         b'{"client_id":"ok","redirect_uri":"https://example.org"}',
-                         b'{"client_id":"ok"}' + b" " * 4096]:
-                reply.read.return_value = data
-                with self.assertRaisesRegex(RuntimeError, "discovery"):
-                    s.authorize(dict(host=GITEA,login=True), self.fail)
+        for data in [b"<html>", b'{"client_id":123}', b'{"client_id":"a&scope=all"}',
+                     b'{"client_id":"ok","redirect_uri":"https://example.org"}',
+                     b'{"client_id":"ok"}' + b" " * 4096]:
+            reply.read.return_value = data
+            with self.assertRaisesRegex(RuntimeError, "discovery"):
+                s.authorize(dict(host=GITEA,login=True), self.fail)
 
     @patch("service.build_opener")
     def test_unconfigured_github(self, opener):
