@@ -679,14 +679,29 @@ struct RosterCard: View {
     }
 }
 
+enum BrandIcon {
+    static let app = Bundle.main.url(forResource: "PRadar", withExtension: "icns")
+        .flatMap(NSImage.init(contentsOf:)) ?? NSApp.applicationIconImage!
+    static let menu: NSImage = {
+        guard let url = Bundle.main.url(forResource: "RadarEyeTemplate", withExtension: "svg"),
+              let image = NSImage(contentsOf: url) else { return app }
+        image.isTemplate = true
+        image.accessibilityDescription = tr("PRadar")
+        return image
+    }()
+    static var logo: some View {
+        Image(nsImage: app).resizable().frame(width: 28, height: 28)
+    }
+}
+
 enum RailAction: CaseIterable {
     case events, reviews, accounts, expand
-    var icon: String {
+    @ViewBuilder var icon: some View {
         switch self {
-        case .events: return "tray.full.fill"
-        case .reviews: return "checklist"
-        case .accounts: return "person.crop.circle"
-        case .expand: return "arrow.up.left.and.arrow.down.right"
+        case .events: BrandIcon.logo
+        case .reviews: Image(systemName: "checklist")
+        case .accounts: Image(systemName: "person.crop.circle")
+        case .expand: Image(systemName: "arrow.up.left.and.arrow.down.right")
         }
     }
     var label: String {
@@ -709,9 +724,8 @@ struct MiniRail: View {
             ForEach(RailAction.allCases, id: \.self) { action in
                 if action == .expand { Divider().frame(width: 26).padding(.vertical, 2) }
                 Button { select(action) } label: {
-                    Image(systemName: action.icon)
+                    action.icon
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(action == .events ? Color.accentColor : .primary)
                         .frame(width: 36, height: 36)
                         .background(hover == action ? Color.primary.opacity(0.11) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 10))
@@ -812,7 +826,7 @@ struct Panel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: inbox.slim ? 6 : inbox.narrow ? 9 : 12) {
-                Image(systemName: "tray.full.fill").font(.title).foregroundStyle(Color.accentColor)
+                BrandIcon.logo.accessibilityHidden(true)
                 if !inbox.iconsOnly { Text(tr("PRadar")).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1) }
                 if !inbox.iconsOnly, let login = inbox.platform.flatMap({ inbox.names[$0] }) ?? inbox.data?.login {
                     ViewThatFits(in: .horizontal) {
@@ -1221,7 +1235,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         UNUserNotificationCenter.current().delegate = self
         inbox.notifications(request: false)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        status.button?.image = NSImage(systemSymbolName: "tray.full", accessibilityDescription: tr("PRadar"))
+        status.button?.image = BrandIcon.menu
         status.button?.target = self
         status.button?.action = #selector(toggle)
         status.button?.toolTip = tr("Show or hide PRadar")

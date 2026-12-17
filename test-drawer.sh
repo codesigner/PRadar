@@ -5,6 +5,8 @@ app=build/DrawerTest.app
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
 mkdir -p "$app/Contents/Resources"
+swift icon.swift build/DrawerTest.iconset
+iconutil -c icns build/DrawerTest.iconset -o "$app/Contents/Resources/PRadar.icns"
 cp Resources/*.svg "$app/Contents/Resources/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
 plutil -replace CFBundleIdentifier -string app.pradar.mac.DrawerTest "$app/Contents/Info.plist"

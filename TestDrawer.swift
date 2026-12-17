@@ -149,6 +149,8 @@ extension Delegate {
     }
 
     func runDrawerTest() {
+        precondition(BrandIcon.app.isValid && BrandIcon.app.representations.count >= 5)
+        precondition(status.button?.image?.isTemplate == true && BrandIcon.menu.size == NSSize(width: 20, height: 18))
         testSidebarSpace()
         inbox.mini = false
         placeGrip()

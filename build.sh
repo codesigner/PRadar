@@ -5,7 +5,7 @@ mkdir -p build
 staging=$(mktemp -d "$PWD/build/package.XXXXXXXX")
 trap 'rm -rf "$staging"' EXIT
 app="$staging/PRadar.app"
-mkdir -p "$app/Contents/"{MacOS,Resources} build/Review.iconset
+mkdir -p "$app/Contents/"{MacOS,Resources}
 cp Info.plist "$app/Contents/"
 if [[ -n "${GITHUB_CLIENT_ID:-}" ]]; then
     plutil -replace GitHubClientID -string "$GITHUB_CLIENT_ID" "$app/Contents/Info.plist"
@@ -14,8 +14,8 @@ cp Resources/*.svg "$app/Contents/Resources/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
 cp feed.py github_feed.py service.py "$app/Contents/Resources/"
 ./bundle-runtime.sh "$app/Contents/Resources/Runtime"
-swift icon.swift
-iconutil -c icns build/Review.iconset -o "$app/Contents/Resources/Review.icns"
+swift icon.swift "$staging/PRadar.iconset"
+iconutil -c icns "$staging/PRadar.iconset" -o "$app/Contents/Resources/PRadar.icns"
 swiftc -target arm64-apple-macos13.0 main.swift Accounts.swift GiteaSetup.swift WindowRoom.swift Swipe.swift Trackpad.swift -o "$app/Contents/MacOS/PRadar"
 codesign --force --sign "${SIGNING_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"

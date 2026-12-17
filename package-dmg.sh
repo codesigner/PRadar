@@ -39,7 +39,7 @@ attached=true
 ditto "$app" "$mount/PRadar.app"
 ln -s /Applications "$mount/Applications"
 cp "$work/background.tiff" "$mount/.background.tiff"
-cp "$app/Contents/Resources/Review.icns" "$mount/.VolumeIcon.icns"
+cp "$app/Contents/Resources/PRadar.icns" "$mount/.VolumeIcon.icns"
 SetFile -a C "$mount"
 "$app/Contents/Resources/Runtime/bin/python3.13" -I -S -B packaging/layout.py "$mount" "${wheels[@]}"
 hdiutil detach -quiet "$mount"
