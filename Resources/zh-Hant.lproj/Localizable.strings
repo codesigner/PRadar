@@ -74,11 +74,10 @@
 "Check the Gitea token and its permissions." = "請檢查 Gitea 權杖及其權限。";
 "This server has no PRadar browser sign-in configuration. Contact the server administrator or use a token under Advanced." = "此伺服器尚未提供 PRadar 瀏覽器登入設定。請聯絡伺服器管理員，或在「進階選項」使用權杖。";
 "Handled by approval" = "核准時已處理";
-"Keychain access paused. Click Refresh to retry." = "鑰匙圈存取已暫停。按重新整理即可重試。";
-"Retry Keychain" = "重試鑰匙圈存取";
 "Local file · unencrypted" = "本機檔案 · 未加密";
-"Use local file" = "使用本機檔案";
-"Use Keychain" = "使用鑰匙圈";
-"Sign in again to save a new token locally. The old Keychain item is unchanged." = "請重新登入以在本機儲存新權杖。鑰匙圈中的原項目保持不變。";
 "Cannot access the local token file. Check its permissions." = "無法存取本機權杖檔案，請檢查檔案權限。";
-"Keychain prompts only at launch. If you deny access, sign in again to save tokens in an unencrypted local file." = "僅啟動時可能出現鑰匙圈授權提示。若拒絕存取，重新登入後權杖會以明文存入本機檔案。";
+"Protect tokens with macOS Keychain" = "使用 Mac 鑰匙圈保護憑證";
+"Keychain unavailable. Restart to retry or turn off protection and sign in again." = "鑰匙圈無法使用。請重新啟動應用程式再試，或關閉保護後重新登入。";
+"Sign in again to save new tokens locally." = "請重新登入以在本機儲存新權杖。";
+"Could not change token protection. Your previous storage setting is unchanged." = "切換失敗，已保留原本的憑證儲存方式。";
+"One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again." = "兩個帳號共用一把金鑰。關閉保護後，權杖會以明文儲存。啟動時若拒絕授權，需重新登入。";

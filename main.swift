@@ -71,46 +71,64 @@ final class Inbox: ObservableObject {
     let sessions: SessionCache
     init(sessions: SessionCache = SessionCache()) { self.sessions = sessions }
 
-    func useFile(_ forge: Forge) {
-        cancel(forge)
-        sessions.clear(forge)
-        forge.usesFile = true
-        forge.linked = false
-        forge.keychainPaused = false
-        names[forge] = nil
-        snapshots[forge] = nil
-        combine()
-        problems[forge] = tr("Sign in again to save a new token locally. The old Keychain item is unchanged.")
-        managing = true
-        present()
-    }
+    @Published var preparing = false
+    @Published var protection = true
+    @Published var storageMessage: String?
+    @Published var locked = false
 
-    func useKeychain(_ forge: Forge) {
-        forge.usesFile = false
-        forge.keychainPaused = false
-        problems[forge] = nil
-    }
-
-    func pauseKeychain(_ forge: Forge) {
-        sessions.clear(forge)
-        forge.keychainPaused = true
-        if forge.usesFile {
-            problems[forge] = tr("Cannot access the local token file. Check its permissions.")
-            return
+    func prepareCredentials() {
+        preparing = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try self.sessions.prepare() }
+            DispatchQueue.main.async {
+                self.preparing = false
+                switch result {
+                case .success:
+                    self.protection = self.sessions.protected
+                    self.refresh()
+                case .failure(LoginError.denied):
+                    self.switchProtection(false)
+                    self.managing = true
+                    self.present()
+                case .failure(let error):
+                    self.locked = true
+                    self.storageMessage = error as? LoginError == .file
+                        ? tr("Cannot access the local token file. Check its permissions.")
+                        : tr("Keychain unavailable. Restart to retry or turn off protection and sign in again.")
+                    self.managing = true
+                    self.present()
+                }
+            }
         }
-        problems[forge] = forge.linked ? tr("Keychain access paused. Click Refresh to retry.") : tr("Keychain unavailable")
     }
 
-    func retry(_ forge: Forge) {
-        guard forge.linked, workers[forge] == nil else { return }
-        start(forge, login: false, includePrivate: false)
+    func switchProtection(_ enabled: Bool) {
+        guard !busy else { return }
+        do {
+            if !sessions.ready && !enabled {
+                try sessions.startWithoutKeychain()
+                storageMessage = tr("Sign in again to save new tokens locally.")
+            } else {
+                try sessions.setProtection(enabled)
+                storageMessage = nil
+            }
+            protection = sessions.protected
+            locked = false
+        } catch {
+            storageMessage = tr("Could not change token protection. Your previous storage setting is unchanged.")
+        }
+    }
+
+    func pauseStorage(_ forge: Forge, _ error: Error) {
+        forge.keychainPaused = true
+        problems[forge] = error as? LoginError == .keychain ? tr("Keychain unavailable. Restart to retry or turn off protection and sign in again.") : tr("Cannot access the local token file. Check its permissions.")
     }
 
     func shutdown() {
         for forge in Forge.allCases { cancel(forge) }
-        sessions.clearAll()
+        if !preparing { sessions.clearAll() }
     }
-    var busy: Bool { !workers.isEmpty }
+    var busy: Bool { preparing || !workers.isEmpty }
     var showAccounts: Bool { managing || (data == nil && !busy) || authorizing != nil }
     var error: String { Forge.allCases.compactMap { f in problems[f].map { f.name + " · " + $0 } }.joined(separator: "\n") }
     var present: () -> Void = {}
@@ -163,8 +181,7 @@ final class Inbox: ObservableObject {
     }
     func disconnect(_ forge: Forge) {
         cancel(forge)
-        sessions.clear(forge)
-        do { try sessions.remove(forge) } catch { pauseKeychain(forge); return }
+        do { try sessions.remove(forge) } catch { pauseStorage(forge, error); return }
         forge.keychainPaused = false
         platform = nil
         snapshots[forge] = nil
@@ -183,48 +200,35 @@ final class Inbox: ObservableObject {
         managing = true
         start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken)
     }
-    func refresh(manual: Bool = false, startup: Bool = false) {
+    func refresh(manual: Bool = false) {
+        guard !preparing, !locked else { return }
         notifications(request: false)
-        syncAccounts(manual: manual, startup: startup)
+        syncAccounts(manual: manual)
     }
-    func syncAccounts(manual: Bool, startup: Bool = false) {
+    func syncAccounts(manual: Bool) {
         for f in Forge.allCases where f.linked && workers[f] == nil {
-            if f.keychainPaused && !manual && !startup {
-                if problems[f] == nil { pauseKeychain(f) }
-                continue
-            }
-            start(f, login: false, includePrivate: false, startup: startup)
+            if f.keychainPaused && !manual { continue }
+            start(f, login: false, includePrivate: false)
         }
     }
-    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil, startup: Bool = false) {
-        if login { sessions.clear(f) }
-        let loadSession = sessions.loader(for: f, startup: startup)
+    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil) {
+        let session = login ? nil : sessions.session(f)
+        guard login || session != nil else { pauseStorage(f, LoginError.file); return }
         let worker = Worker(f)
         worker.personalToken = personalToken
         workers[f] = worker
         problems[f] = nil
         DispatchQueue.global(qos: .utility).async {
-            var failure = "network"
             do {
-                let session = login ? nil : try loadSession()
-                // The user may have signed out while Keychain was prompting.
-                let active = try DispatchQueue.main.sync { () throws -> Bool in
-                    guard self.workers[f]?.id == worker.id else { return false }
-                    if let session { try self.sessions.accept(session, for: f, persist: false) }
-                    return true
-                }
-                guard active else { return }
+                guard DispatchQueue.main.sync(execute: { self.workers[f]?.id == worker.id }) else { return }
                 try worker.run(login: login, includePrivate: includePrivate, session: session) { message in
                     DispatchQueue.main.async {
                         guard self.workers[f]?.id == worker.id else { return }
                         self.receive(message, from: f)
                     }
                 }
-            } catch LoginError.keychain { failure = "keychain" }
-            catch LoginError.denied { failure = "denied" }
-            catch LoginError.file { failure = "file" }
-            catch {}
-            let reason = failure
+            } catch {}
+            let reason = "network"
             DispatchQueue.main.async {
                 guard self.workers[f]?.id == worker.id else { return }
                 self.receive(["failure":reason], from:f)
@@ -239,9 +243,10 @@ final class Inbox: ObservableObject {
             return
         }
         if let session = message["session"] as? [String:Any] {
-            do { try sessions.accept(session, for: forge, persist: true) } catch {
-                cancel(forge); pauseKeychain(forge); return
+            do { try sessions.save(session, for: forge) } catch {
+                cancel(forge); pauseStorage(forge, error); return
             }
+            storageMessage = nil
             names[forge] = session["username"] as? String
             codes[forge] = nil
             if authorizing == forge {
@@ -258,10 +263,6 @@ final class Inbox: ObservableObject {
            let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes),
            snapshot.account.hasPrefix(forge.host + "-") {
             apply(snapshot)
-        } else if message["failure"] as? String == "denied" {
-            useFile(forge)
-        } else if message["failure"] as? String == "keychain" || message["failure"] as? String == "file" {
-            pauseKeychain(forge)
         } else {
             problems[forge] = problem(message["failure"] as? String ?? "network")
         }
@@ -512,7 +513,7 @@ struct Panel: View {
                     .disabled(inbox.busy).help(tr("Refresh"))
             }.buttonStyle(.borderless).padding(.bottom, 15)
             if inbox.showAccounts {
-                AccountView(inbox: inbox)
+                AccountView(inbox: inbox).disabled(inbox.preparing)
                 if inbox.data != nil && inbox.authorizing == nil {
                     Button(tr("Back to inbox")) { inbox.managing = false }.padding(.bottom, 8)
                 }
@@ -766,7 +767,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             print("edge active", inbox.edgeEnabled && !inbox.unavailable)
             fflush(stdout)
         }
-        inbox.refresh(startup: true)
+        inbox.prepareCredentials()
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.inbox.refresh() }
         #endif
     }

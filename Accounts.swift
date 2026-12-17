@@ -77,22 +77,9 @@ enum Forge: String, CaseIterable, Identifiable {
               let session = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any] else { throw LoginError.keychain }
         return session
     }
-    func save(_ session: [String:Any]) throws {
-        guard session["host"] as? String == host, !host.isEmpty else { throw LoginError.invalid }
-        let fields: [String:Any] = [kSecAttrLabel as String: "PRadar", kSecValueData as String: try JSONSerialization.data(withJSONObject: session)]
-        try KeychainAccess.perform {
-            var result = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
-            if result == errSecItemNotFound {
-                result = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
-            }
-            guard result == errSecSuccess else { throw LoginError.keychain }
-        }
-        linked = true
-    }
-    func remove() throws {
+    func retire() throws {
         let result = try KeychainAccess.perform { SecItemDelete(query as CFDictionary) }
         guard result == errSecSuccess || result == errSecItemNotFound else { throw LoginError.keychain }
-        linked = false
     }
 }
 
@@ -151,8 +138,14 @@ struct CredentialFiles {
     }
 
     func load(_ host: String) throws -> [String:Any] {
+        guard let value = try readIfPresent(host) else { throw LoginError.file }
+        return value
+    }
+
+    func readIfPresent(_ host: String) throws -> [String:Any]? {
         try access(host) { dir, name in
             let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            if fd < 0 && errno == ENOENT { return nil }
             guard fd >= 0 else { throw LoginError.file }
             defer { close(fd) }
             var info = stat()
@@ -172,60 +165,202 @@ struct CredentialFiles {
     }
 }
 
+// Only the random wrapping key lives in Keychain. A unique account prevents
+// an inaccessible key from being overwritten when protection is re-enabled.
+struct VaultKeys {
+    private static func query(_ id: String) -> [String:Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "PRadar.credentials",
+         kSecAttrAccount as String: id]
+    }
+    var read: (String) throws -> SymmetricKey = { id in
+        var q = query(id)
+        q[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecUserCanceled { throw LoginError.denied }
+        guard status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 else { throw LoginError.keychain }
+        return SymmetricKey(data: bytes)
+    }
+    var create: (String, SymmetricKey) throws -> Void = { id, key in
+        var q = query(id)
+        q[kSecAttrLabel as String] = "PRadar"
+        q[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        try KeychainAccess.perform {
+            guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw LoginError.keychain }
+        }
+    }
+    var delete: (String) -> Void = { id in
+        _ = try? KeychainAccess.perform { SecItemDelete(query(id) as CFDictionary) }
+    }
+    var legacy: (Forge) throws -> [String:Any] = { try $0.load(startup: true) }
+    var retire: (Forge) -> Void = { try? $0.retire() }
+}
+
+// Startup owns the store until prepare() finishes. All subsequent operations
+// run on the main queue. Each commit atomically replaces the entire vault.
 final class SessionCache {
     typealias Session = [String:Any]
-    private var entries: [String:Session] = [:]
+    typealias Records = [String:Session]
     private let files: CredentialFiles
-    private let read: (Forge, Bool) throws -> Session
-    private let write: (Forge, Session) throws -> Void
+    private let keys: VaultKeys
+    private let defaults: UserDefaults
+    private let name = "PRadar/vault/v1"
+    private var entries = Records()
+    private var wrapping: (id: String, key: SymmetricKey)?
+    private(set) var protected: Bool
+    private(set) var ready = false
 
-    init(files: CredentialFiles = CredentialFiles(),
-         read: @escaping (Forge, Bool) throws -> Session = { try $0.load(startup: $1) },
-         write: @escaping (Forge, Session) throws -> Void = { try $0.save($1) }) {
+    init(files: CredentialFiles = CredentialFiles(), keys: VaultKeys = VaultKeys(), defaults: UserDefaults = .standard) {
         self.files = files
-        self.read = read
-        self.write = write
+        self.keys = keys
+        self.defaults = defaults
+        protected = !defaults.bool(forKey: "unprotectedVault")
     }
 
-    func loader(for forge: Forge, startup: Bool = false) -> () throws -> Session {
-        let host = forge.host
-        let cached = entries[host]
-        return { [read, files] in
-            guard forge.host == host else { throw LoginError.keychain }
-            if let cached { return cached }
-            let session = try forge.usesFile ? files.load(host) : read(forge, startup)
-            guard session["host"] as? String == host else { throw LoginError.keychain }
-            return session
+    private func decode(_ value: Session, key: SymmetricKey?) throws -> Records {
+        let records: Records
+        if let key {
+            guard let encoded = value["sealed"] as? String, let bytes = Data(base64Encoded: encoded),
+                  let box = try? AES.GCM.SealedBox(combined: bytes),
+                  let data = try? AES.GCM.open(box, using: key, authenticating: Data(name.utf8)),
+                  let result = try? JSONSerialization.jsonObject(with: data) as? Records else { throw LoginError.file }
+            records = result
+        } else {
+            guard let plain = value["records"] as? Records else { throw LoginError.file }
+            records = plain
         }
+        guard records.allSatisfy({ !$0.key.isEmpty && $0.value["host"] as? String == $0.key }) else { throw LoginError.file }
+        return records
     }
 
-    func accept(_ session: Session, for forge: Forge, persist: Bool) throws {
-        guard session["host"] as? String == forge.host else { throw LoginError.keychain }
-        if persist {
-            if forge.usesFile {
-                try files.save(session, host: forge.host)
-                forge.linked = true
+    private func commit(_ records: Records, protect: Bool) throws {
+        let old = wrapping
+        var active = protect ? old : nil
+        if !records.isEmpty && protect && active == nil {
+            let id = UUID().uuidString
+            let key = SymmetricKey(size: .bits256)
+            try keys.create(id, key)
+            active = (id, key)
+        }
+        do {
+            if records.isEmpty {
+                try files.remove(name)
+                active = nil
             } else {
-                try write(forge, session)
+                var envelope: Session = ["host": name]
+                if let active {
+                    let data = try JSONSerialization.data(withJSONObject: records)
+                    let box = try AES.GCM.seal(data, using: active.key, authenticating: Data(name.utf8))
+                    guard let bytes = box.combined else { throw LoginError.file }
+                    envelope["key"] = active.id
+                    envelope["sealed"] = bytes.base64EncodedString()
+                } else {
+                    envelope["records"] = records
+                }
+                _ = try decode(envelope, key: active?.key)
+                try files.save(envelope, host: name)
             }
+        } catch {
+            if let active, old == nil { keys.delete(active.id) }
+            throw LoginError.file
         }
-        entries[forge.host] = session
-        if forge.keychainPaused { forge.keychainPaused = false }
+        entries = records
+        wrapping = active
+        protected = protect
+        defaults.removeObject(forKey: "skipLockedVault")
+        defaults.set(!protect, forKey: "unprotectedVault")
+        defaults.set(true, forKey: "vaultMigrated")
+        ready = true
+        if let old, active == nil { keys.delete(old.id) }
+    }
+
+    func prepare() throws {
+        guard !ready else { return }
+        let linked = Forge.allCases.filter { $0.linked }
+        if defaults.bool(forKey: "skipLockedVault") {
+            ready = true
+        } else if let envelope = try files.readIfPresent(name) {
+            if let id = envelope["key"] as? String {
+                guard UUID(uuidString: id) != nil else { throw LoginError.file }
+                let key = try keys.read(id)
+                entries = try decode(envelope, key: key)
+                wrapping = (id, key)
+                protected = true
+            } else {
+                guard !protected else { throw LoginError.file }
+                entries = try decode(envelope, key: nil)
+            }
+            ready = true
+        } else if !defaults.bool(forKey: "vaultMigrated") && !linked.isEmpty {
+            var records = Records()
+            for f in linked {
+                let session = try f.usesFile ? files.load(f.host) : keys.legacy(f)
+                guard session["host"] as? String == f.host else { throw LoginError.file }
+                records[f.host] = session
+            }
+            try commit(records, protect: linked.contains { !$0.usesFile })
+            // Keep legacy items if the new file cannot be read back.
+            guard (try? decode(files.load(name), key: wrapping?.key)) != nil else {
+                ready = false
+                entries.removeAll()
+                wrapping = nil
+                throw LoginError.file
+            }
+            for f in linked {
+                if f.usesFile { try? files.remove(f.host) } else { keys.retire(f) }
+                f.usesFile = false
+            }
+        } else {
+            ready = true
+        }
+        for f in Forge.allCases {
+            f.linked = entries[f.host] != nil
+            f.keychainPaused = false
+        }
+    }
+
+    func setProtection(_ enabled: Bool) throws {
+        guard ready else { throw LoginError.keychain }
+        if entries.isEmpty {
+            // A denied vault stays untouched until the next successful sign-in.
+            protected = enabled
+            defaults.set(!enabled, forKey: "unprotectedVault")
+            return
+        }
+        try commit(entries, protect: enabled)
+    }
+
+    func startWithoutKeychain() throws {
+        guard !ready else { throw LoginError.invalid }
+        // Never copy credentials out of a vault the user refused to unlock.
+        defaults.set(true, forKey: "skipLockedVault")
+        defaults.set(true, forKey: "vaultMigrated")
+        defaults.set(true, forKey: "unprotectedVault")
+        protected = false
+        ready = true
+        for f in Forge.allCases { f.linked = false; f.keychainPaused = false }
+    }
+
+    func session(_ forge: Forge) -> Session? { entries[forge.host] }
+
+    func save(_ session: Session, for forge: Forge) throws {
+        guard ready, !forge.host.isEmpty, session["host"] as? String == forge.host else { throw LoginError.invalid }
+        var next = entries
+        next[forge.host] = session
+        try commit(next, protect: protected)
+        forge.linked = true
+        forge.keychainPaused = false
     }
 
     func remove(_ forge: Forge) throws {
-        if forge.usesFile {
-            try files.remove(forge.host)
-            forge.linked = false
-            forge.usesFile = false
-        } else {
-            try forge.remove()
-        }
-        clear(forge)
+        guard ready else { throw LoginError.keychain }
+        var next = entries
+        next[forge.host] = nil
+        try commit(next, protect: protected)
+        forge.linked = false
     }
 
-    func clear(_ forge: Forge) { entries[forge.host] = nil }
-    func clearAll() { entries.removeAll() }
+    func clearAll() { entries.removeAll(); wrapping = nil; ready = false }
 }
 
 final class Worker {
@@ -365,6 +500,15 @@ struct AccountView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(tr("Connect your accounts")).font(.title2.bold())
                 Text(tr("Connect either service or both.")).foregroundStyle(.secondary)
+                Toggle(tr("Protect tokens with macOS Keychain"), isOn: Binding(
+                    get: { inbox.protection }, set: { inbox.switchProtection($0) }
+                )).toggleStyle(.switch).disabled(inbox.busy)
+                if !inbox.protection {
+                    Text(tr("Local file · unencrypted")).foregroundStyle(.orange)
+                }
+                if let message = inbox.storageMessage {
+                    Text(message).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(Forge.allCases) { forge in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -380,18 +524,8 @@ struct AccountView: View {
                                 }.controlSize(.small)
                             }
                         }
-                        if forge.usesFile {
-                            Text(tr("Local file · unencrypted")).font(.caption).foregroundStyle(.orange)
-                        }
                         if let username = inbox.names[forge] {
                             Label("@" + username, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        }
-                        if !forge.usesFile && !forge.linked && forge.keychainPaused {
-                            Button(tr("Use local file")) { inbox.useFile(forge) }
-                        }
-                        if forge.usesFile && !forge.linked {
-                            Button(tr("Use Keychain")) { inbox.useKeychain(forge) }
-                                .disabled(inbox.authorizing != nil)
                         }
                         if let problem = inbox.problems[forge] {
                             Text(problem).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -425,12 +559,7 @@ struct AccountView: View {
                                 if includePrivate { Text(tr("GitHub grants write access with repo. This app only reads PR data.")).font(.caption) }
                             }
                             HStack {
-                                if forge.linked && forge.keychainPaused && !forge.usesFile {
-                                    Button(tr("Use local file")) { inbox.useFile(forge) }
-                                        .disabled(inbox.workers[forge] != nil)
-                                    Button(tr("Retry Keychain")) { inbox.retry(forge) }
-                                        .disabled(inbox.workers[forge] != nil)
-                                } else if !forge.linked || (forge == .github && inbox.problems[forge] != nil) {
+                                if !forge.linked || (forge == .github && inbox.problems[forge] != nil) {
                                     Button(tr("Sign in with GitHub")) {
                                         inbox.connect(forge, includePrivate)
                                     }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
@@ -440,10 +569,10 @@ struct AccountView: View {
                                 }
                             }
                         }
-                    }.padding(15).frame(maxWidth: .infinity, alignment: .leading)
+                    }.disabled(inbox.locked).padding(15).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                 }
-                Text(tr("Keychain prompts only at launch. If you deny access, sign in again to save tokens in an unencrypted local file.")).font(.caption).foregroundStyle(.secondary)
+                Text(tr("One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.")).font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical, 14).padding(.horizontal, 2)
         }
     }

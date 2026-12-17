@@ -44,11 +44,11 @@ Enter a trusted hostname such as `git.example.org`, optionally with a port. PRad
 - Choose **Sign in with Gitea** or press Return. PRadar looks up the server’s OAuth client ID and opens your browser for approval.
 - To use a personal access token, expand **Advanced**. Grant only `read:user`, `read:organization`, `read:repository`, and `read:issue`.
 
-PRadar uses macOS Keychain by default. Only startup reads can prompt for access, separately for each server. Refreshes reuse the in-memory session. If Keychain is locked or unavailable, sync pauses. Unlock it and click **Refresh**, or reopen PRadar if approval is required.
+By default PRadar encrypts GitHub and Gitea sessions together with AES-256-GCM. Only the random key is stored in macOS Keychain. After migration PRadar reads it once at launch and keeps it in memory until quit. Refreshes never request Keychain access. The first upgrade may still prompt separately for each old account. PRadar checks the new file before attempting to remove old credentials.
 
-If you deny a startup read, PRadar cannot retrieve the old token. Sign in again to store the new session in **an unencrypted file** under `~/Library/Application Support/PRadar/Credentials/`. The directory uses mode `0700` and files use `0600`. Other processes running as you may still read them. If macOS reports a generic authentication failure, choose **Use local file** in Accounts to switch explicitly.
+In Accounts, **Protect tokens with macOS Keychain** changes storage for both accounts. Turning it off rewrites available tokens in **plain text**. Denying access at launch leaves the encrypted data unreadable. Sign in again to save new sessions without Keychain. If macOS reports an ambiguous error, restart to retry or turn protection off manually.
 
-Signing out removes the active local credential and resets the storage choice. An inaccessible old Keychain item may remain. To revoke access, remove the authorization or token on the server.
+The file lives under `~/Library/Application Support/PRadar/Credentials/` (directory mode `0700`, file mode `0600`). Other processes running as you may read unencrypted tokens. Signing out removes that account from the active file. Inaccessible old Keychain items may remain. To revoke access, remove the authorization or token on the server.
 
 ## Using the drawer
 

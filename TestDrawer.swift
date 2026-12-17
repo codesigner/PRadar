@@ -1,82 +1,92 @@
+import CryptoKit
 import AppKit
 
 extension Delegate {
     private func testSessionCache() throws {
-        // The drawer test has its own preferences domain and never calls Security.
         let a = Forge.gitea, b = Forge.github
-        for f in Forge.allCases { f.usesFile = false; f.linked = true; f.keychainPaused = false }
-        defer {
-            for f in Forge.allCases { f.linked = false; f.keychainPaused = false }
-        }
-        var reads: [Forge:Int] = [:]
-        var writes = 0
-        var denyWrite = false
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
         let files = CredentialFiles(directory: root)
-        var prompts = 0
-        let cache = SessionCache(files: files, read: { forge, startup in
-            if startup { prompts += 1 }
-            reads[forge, default: 0] += 1
-            return ["host": forge.host, "revision": 1]
-        }, write: { _,_ in
-            writes += 1
-            if denyWrite { throw LoginError.keychain }
-        })
-        let model = Inbox(sessions: cache)
-        func sync(_ forge: Forge, revision: Int = 1) throws {
-            let value = try cache.loader(for: forge, startup: reads[forge] == nil)()
-            precondition(value["revision"] as? Int == revision)
-            try cache.accept(value, for: forge, persist: false)
+        for f in Forge.allCases { f.linked = true; f.usesFile = false }
+        defer {
+            for f in Forge.allCases { f.linked = false; f.usesFile = false; f.keychainPaused = false }
+            prefs.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
         }
-        for _ in 0..<60 { try sync(a); try sync(b) }
-        precondition(reads == [a:1, b:1] && writes == 0)
-        model.receive(["session": ["host": a.host, "revision": 2]], from: a)
-        try sync(a, revision: 2)
-        precondition(writes == 1 && reads[a] == 1)
-        model.receive(["failure":"keychain"], from: a)
-        precondition(a.keychainPaused && !b.keychainPaused)
-        try sync(b)
-        precondition(reads[b] == 1)
-        b.linked = false
-        let restarted = Inbox(sessions: cache)
-        for _ in 0..<60 { restarted.syncAccounts(manual: false) }
-        precondition(restarted.workers.isEmpty && restarted.problems[a] != nil)
-        try sync(a)
-        precondition(!a.keychainPaused && reads[a] == 2)
-        denyWrite = true
-        model.receive(["session": ["host": a.host, "revision": 3]], from: a)
-        precondition(a.keychainPaused && writes == 2)
-        model.syncAccounts(manual: false)
-        precondition(model.workers.isEmpty)
-        try sync(a)
-        precondition(reads[a] == 3)
-        cache.clear(a)
-        try sync(a)
-        precondition(reads[a] == 4)
-        model.shutdown()
-        try sync(b)
-        precondition(reads[b] == 2)
-        precondition(prompts == 2 && !a.usesFile)
-        model.receive(["failure":"denied"], from: a)
-        precondition(!a.linked && a.usesFile && !b.usesFile)
-        for revision in [4, 5] {
-            model.receive(["session":["host":a.host, "revision":revision]], from:a)
-            cache.clearAll()
-            try sync(a, revision: revision)
-        }
-        precondition(a.linked && writes == 2 && reads[a] == 4 && prompts == 2)
+        var stored = [String:SymmetricKey]()
+        var reads = 0, legacy = 0, retired = 0
+        var denied = false, blocked = false
+        let keys = VaultKeys(read: { id in
+            reads += 1
+            if denied { throw LoginError.denied }
+            guard let key = stored[id] else { throw LoginError.keychain }
+            return key
+        }, create: { id, key in
+            if blocked { throw LoginError.keychain }
+            precondition(key.bitCount == 256)
+            stored[id] = key
+        }, delete: { id in stored[id] = nil }, legacy: { f in
+            legacy += 1
+            return ["host": f.host, "revision": 1, "marker": "synthetic-session"]
+        }, retire: { _ in retired += 1 })
+        func store() -> SessionCache { SessionCache(files: files, keys: keys, defaults: prefs) }
+        let first = store()
+        try first.prepare()
+        precondition(first.protected && legacy == 2 && retired == 2 && stored.count == 1)
         let paths = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         precondition(paths.count == 1)
-        for (path, mode) in [(root, 0o700), (paths[0], 0o600)] {
-            let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
+        let path = paths[0]
+        for (url, mode) in [(root, 0o700), (path, 0o600)] {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
             precondition(attrs[.posixPermissions] as? Int == mode)
         }
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: paths[0].path)
-        do { _ = try files.load(a.host); preconditionFailure() } catch LoginError.file {}
-        try cache.remove(a)
-        precondition(!a.usesFile && !a.linked && !FileManager.default.fileExists(atPath: paths[0].path))
-        print("Keychain cache, rotation, isolation, pause, resume and cleanup passed")
+        func visible() throws -> Bool { try String(contentsOf: path, encoding: .utf8).contains("synthetic-session") }
+        let clear = try visible()
+        precondition(!clear)
+        let second = store()
+        try second.prepare()
+        for _ in 0..<60 {
+            try second.prepare()
+            precondition(second.session(a) != nil && second.session(b) != nil)
+        }
+        try second.save(["host": a.host, "revision": 2], for: a)
+        precondition(reads == 1 && legacy == 2 && stored.count == 1)
+        try second.setProtection(false)
+        let plain = try visible()
+        precondition(plain && stored.isEmpty)
+        let third = store()
+        try third.prepare()
+        precondition(!third.protected && reads == 1 && third.session(a)?["revision"] as? Int == 2)
+        blocked = true
+        do { try third.setProtection(true); preconditionFailure() } catch LoginError.keychain {}
+        precondition(!third.protected)
+        blocked = false
+        try third.setProtection(true)
+        let valid = try Data(contentsOf: path)
+        var json = try JSONSerialization.jsonObject(with: valid) as! [String:Any]
+        var bytes = Data(base64Encoded: json["sealed"] as! String)!
+        bytes[0] ^= 1
+        json["sealed"] = bytes.base64EncodedString()
+        try JSONSerialization.data(withJSONObject: json).write(to: path)
+        do { try store().prepare(); preconditionFailure() } catch LoginError.file {}
+        try valid.write(to: path)
+        denied = true
+        let fourth = store()
+        do { try fourth.prepare(); preconditionFailure() } catch LoginError.denied {}
+        try fourth.startWithoutKeychain()
+        precondition(!a.linked && !b.linked && !fourth.protected)
+        let count = reads
+        try store().prepare()
+        try fourth.save(["host": a.host], for: a)
+        try fourth.save(["host": b.host], for: b)
+        try fourth.remove(a)
+        let fifth = store()
+        try fifth.prepare()
+        precondition(fifth.session(a) == nil && fifth.session(b) != nil && reads == count)
+        try fifth.remove(b)
+        precondition(!FileManager.default.fileExists(atPath: path.path))
+        print("Vault migration, one startup read, authentication, rotation, opt-out, denial and sign-out passed")
     }
 
     func runDrawerTest() {
