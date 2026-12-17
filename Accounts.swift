@@ -375,10 +375,10 @@ struct GiteaCredentials {
 
     var issue: String? {
         if host.isEmpty { return tr("Enter the Gitea server hostname without a page path.") }
-        if username.isEmpty { return tr("Enter your Gitea username.") }
-        if username.contains("@") { return tr("Enter the username from your Gitea profile instead of your email address.") }
-        if [".", ".."].contains(username) || username.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) == nil {
-            return tr("Check the username on your Gitea profile.")
+        if username.isEmpty { return tr("Enter your Gitea username or email.") }
+        let email = username.range(of: #"^[^@:/\\?#\s]+@[^@:/\\?#\s]+$"#, options: .regularExpression) != nil
+        if !email && ([".", ".."].contains(username) || username.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) == nil) {
+            return tr("Check your Gitea username or email address.")
         }
         if password.isEmpty { return tr("Enter your password.") }
         if !otp.isEmpty && otp.range(of: "^[0-9]{6}$", options: .regularExpression) == nil {
@@ -391,6 +391,7 @@ struct GiteaCredentials {
 
 final class Worker {
     let process = Process()
+    private let input = Pipe()
     let forge: Forge
     let id = UUID()
     var suppliedClientID: String?
@@ -398,6 +399,13 @@ final class Worker {
     var personalToken: String?
     init(_ forge: Forge) { self.forge = forge }
     func stop() { if process.isRunning { process.terminate() } }
+
+    func submitCode(_ code: String) throws {
+        guard process.isRunning, code.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else {
+            throw LoginError.invalid
+        }
+        try input.fileHandleForWriting.write(contentsOf: Data((code + "\n").utf8))
+    }
 
     func run(login: Bool, includePrivate: Bool, session: SessionCache.Session?, result: @escaping ([String:Any]) -> Void) throws {
         var config: [String:Any] = ["host": forge.host, "client_id": suppliedClientID ?? forge.clientID,
@@ -414,7 +422,7 @@ final class Worker {
             guard let session, session["host"] as? String == forge.host else { throw LoginError.keychain }
             config["session"] = session
         }
-        let input = Pipe(), output = Pipe()
+        let output = Pipe()
         guard let resources = Bundle.main.resourceURL else { throw LoginError.invalid }
         let python = resources.appendingPathComponent("Runtime/bin/python3.13")
         guard FileManager.default.isExecutableFile(atPath: python.path),
@@ -428,9 +436,10 @@ final class Worker {
         try process.run()
         defer { stop() }
         let sender = input.fileHandleForWriting
-        try sender.write(contentsOf: JSONSerialization.data(withJSONObject: config))
+        defer { try? sender.close() }
+        _ = fcntl(sender.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try sender.write(contentsOf: JSONSerialization.data(withJSONObject: config) + Data([10]))
         config.removeAll()
-        try sender.close()
         var buffer = Data()
         while true {
             let part = output.fileHandleForReading.availableData
@@ -480,7 +489,7 @@ struct AccountView: View {
     private var loginMethod: some View {
         Picker(tr("Sign-in method"), selection: $usePassword) {
             Text(tr("Browser")).tag(false)
-            Text(tr("Username and password")).tag(true)
+            Text(tr("Password sign-in")).tag(true)
         }.pickerStyle(.segmented).labelsHidden()
             .onChange(of: usePassword) { _ in
                 showPasswordIssue = false
@@ -509,14 +518,20 @@ struct AccountView: View {
         otp = ""
         inbox.connect(.gitea, false, credentials: value)
     }
+    private func submitNextCode() {
+        let code = otp.filter { !$0.isWhitespace }
+        guard code.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else { return }
+        otp = ""
+        inbox.submitNextCode(code)
+    }
     private var passwordForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField(tr("Gitea username"), text: $username)
+            TextField(tr("Gitea username or email"), text: $username)
             SecureField(tr("Password"), text: $password).onSubmit { submitPassword() }
             SecureField(tr("Two-factor code (if enabled)"), text: $otp).onSubmit { submitPassword() }
             Text(tr("Creates a read-only PRadar token on Gitea. Your password and code are not saved."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let issue = credentials.issue, showPasswordIssue || !password.isEmpty || !otp.isEmpty || username.contains("@") {
+            if let issue = credentials.issue, showPasswordIssue || !password.isEmpty || !otp.isEmpty {
                 Text(issue).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             Button(tr("Sign in with password"), action: submitPassword)
@@ -644,11 +659,23 @@ struct AccountView: View {
                             }
                         }
                         if inbox.authorizing == forge {
-                            HStack {
-                                ProgressView().controlSize(.small)
-                                Text(tr("Waiting for authorization…"))
-                                Spacer()
-                                Button(tr("Cancel")) { inbox.cancel(forge) }
+                            if forge == .gitea && inbox.waitingForCode {
+                                Text(tr("Email verified. Wait for your authenticator to show a new code, then enter it within two minutes."))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                SecureField(tr("New six-digit code"), text: $otp)
+                                    .textFieldStyle(.roundedBorder).onSubmit { submitNextCode() }
+                                    .onDisappear { otp = "" }
+                                HStack {
+                                    Button(tr("Continue"), action: submitNextCode).buttonStyle(.borderedProminent)
+                                    Button(tr("Cancel")) { inbox.cancel(forge) }
+                                }
+                            } else {
+                                HStack {
+                                    ProgressView().controlSize(.small)
+                                    Text(tr("Waiting for authorization…"))
+                                    Spacer()
+                                    Button(tr("Cancel")) { inbox.cancel(forge) }
+                                }
                             }
                         } else if forge == .gitea && !forge.linked && editingServer {
                             serverForm

@@ -197,24 +197,9 @@ def session(host, client_id, tokens, previous=None):
     return out
 
 
-def password_login(host, credentials):
-    """Exchange a single interactive Gitea sign-in for a scoped access token."""
-    username = credentials.get("username", "").strip()
-    password = credentials.get("password", "")
-    otp = credentials.get("otp", "").strip()
-    if (host == GITHUB or not password or not re.fullmatch(r"[A-Za-z0-9_.-]+", username)
-            or username in (".", "..") or (otp and not re.fullmatch(r"[0-9]{6}", otp))):
-        raise RuntimeError("credentials")
-    endpoint = api_root(host) + "users/" + username + "/tokens"
-    headers = {"Accept": "application/json", "Content-Type": "application/json",
-               "User-Agent": "PRadar-macOS",
-               "Authorization": "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()}
-    if otp:
-        headers["X-Gitea-OTP"] = otp
-    payload = {"name": "PRadar-" + secrets.token_hex(6), "scopes": SCOPES.split()}
-    req = Request(endpoint, headers=headers, data=json.dumps(payload).encode())
+def password_request(req):
     try:
-        # Token creation is not idempotent. Never retry or follow redirects.
+        # Neither a one-time code nor a token creation request can be retried.
         with build_opener(BlockRedirect()).open(req, timeout=30) as response:
             if response.status not in (200, 201):
                 raise RuntimeError("password_disabled")
@@ -238,23 +223,62 @@ def password_login(host, credentials):
         raise RuntimeError("password_disabled") from None
     except ValueError:
         raise RuntimeError("password_disabled") from None
-    token = result.get("sha1") if isinstance(result, dict) else None
+    if not isinstance(result, dict):
+        raise RuntimeError("password_disabled")
+    return result
+
+
+def password_login(host, credentials, next_code=None):
+    """Resolve an email using the signed-in user's profile, never a public search."""
+    root = api_root(host)
+    identifier = credentials.get("username", "").strip()
+    password = credentials.get("password", "")
+    otp = credentials.get("otp", "").strip()
+    email = identifier.isprintable() and re.fullmatch(r"[^@:/\\?#\s]+@[^@:/\\?#\s]+", identifier)
+    if (host == GITHUB or not password or (otp and not re.fullmatch(r"[0-9]{6}", otp))):
+        raise RuntimeError("credentials")
+    headers = {"Accept": "application/json", "User-Agent": "PRadar-macOS",
+               "Authorization": "Basic " + base64.b64encode(f"{identifier}:{password}".encode()).decode()}
+    if otp:
+        headers["X-Gitea-OTP"] = otp
+    username, uid = identifier, None
+    if email:
+        profile = password_request(Request(root + "user", headers=headers))
+        username, uid = profile.get("login"), profile.get("id")
+        if not isinstance(uid, int) or uid <= 0:
+            raise RuntimeError("credentials")
+    if (not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", username)
+            or username in (".", "..")):
+        raise RuntimeError("credentials")
+    if email and otp:
+        # The first authenticated call can consume the OTP.
+        fresh = next_code() if next_code else ""
+        if fresh == otp or not re.fullmatch(r"[0-9]{6}", fresh):
+            raise RuntimeError("otp")
+        headers["X-Gitea-OTP"] = fresh
+    headers["Content-Type"] = "application/json"
+    payload = {"name": "PRadar-" + secrets.token_hex(6), "scopes": SCOPES.split()}
+    req = Request(root + "users/" + username + "/tokens", headers=headers, data=json.dumps(payload).encode())
+    token = password_request(req).get("sha1")
     if not isinstance(token, str) or not token:
         raise RuntimeError("password_disabled")
-    return token
+    return token, uid
 
 
-def authorize(config, send):
+def authorize(config, send, next_code=None):
     host = config["host"]
     api_root(host)
     if config.get("login"):
+        expected_uid = None
         if "credentials" in config:
-            config["personal_token"] = password_login(host, config.pop("credentials"))
+            config["personal_token"], expected_uid = password_login(host, config.pop("credentials"), next_code)
         if "personal_token" in config:
             token = config.pop("personal_token").strip()
             if host == GITHUB or not token or not token.isascii() or not token.isprintable() or " " in token:
                 raise RuntimeError("token")
             auth = dict(session(host, "", {"access_token": token}), personal=True)
+            if expected_uid is not None:
+                auth["uid"] = expected_uid
         else:
             client_id = config.get("client_id")
             if not client_id and host != GITHUB:

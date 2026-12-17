@@ -65,6 +65,7 @@ final class Inbox: ObservableObject {
     @Published var problems: [Forge:String] = [:]
     @Published var codes: [Forge:String] = [:]
     @Published var authorizing: Forge?
+    @Published var waitingForCode = false
     @Published var managing = false
     private var setup: GiteaSetup?
     @Published var workers: [Forge:Worker] = [:]
@@ -193,7 +194,16 @@ final class Inbox: ObservableObject {
         setup = guide
         guide.show()
     }
+    func submitNextCode(_ code: String) {
+        guard waitingForCode, authorizing == .gitea, let worker = workers[.gitea] else { return }
+        waitingForCode = false
+        do { try worker.submitCode(code) } catch {
+            cancel(.gitea)
+            problems[.gitea] = problem("otp")
+        }
+    }
     func cancel(_ forge: Forge) {
+        if forge == .gitea { waitingForCode = false }
         if forge == .gitea { setup?.close(); setup = nil }
         workers.removeValue(forKey: forge)?.stop()
         if authorizing == forge { authorizing = nil }
@@ -258,6 +268,11 @@ final class Inbox: ObservableObject {
         }
     }
     func receive(_ message: [String:Any], from forge: Forge) {
+        if forge == .gitea && authorizing == .gitea && message["next_otp"] as? Bool == true {
+            waitingForCode = true
+            present()
+            return
+        }
         if let raw = message["url"] as? String, let url = URL(string: raw),
            forge.accepts(url) {
             codes[forge] = message["code"] as? String
@@ -309,7 +324,7 @@ final class Inbox: ObservableObject {
         case "scope": return tr("This Gitea instance rejected the requested read-only permissions. Try browser sign-in.")
         case "password_endpoint": return tr("Gitea could not find the user or token endpoint (404). Check the server and username.")
         case "password_redirect": return tr("The server redirected password sign-in. Check the hostname or use browser sign-in for SSO.")
-        case "credentials": return tr("Check your Gitea username, password and two-factor code.")
+        case "credentials": return tr("Check your Gitea username or email, password and two-factor code.")
         case "password_disabled": return tr("Gitea could not create a read-only token. Try browser sign-in or use a token under Advanced.")
         case "token": return tr("Check the Gitea token and its permissions.")
         case "client": return tr("Browser sign-in is unavailable in this build.")

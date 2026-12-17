@@ -315,10 +315,18 @@ def send(message):
     print(json.dumps(message), flush=True)
 
 
+def next_code():
+    import select
+    send({"next_otp": True})
+    if not select.select([sys.stdin], [], [], 120)[0]:
+        raise RuntimeError("otp")
+    return sys.stdin.readline(16).strip()
+
+
 if __name__ == "__main__":
     try:
         config = json.loads(sys.stdin.readline())
-        client, identity = service.authorize(config, send)
+        client, identity = service.authorize(config, send, next_code)
         send({"snapshot": snapshot(identity, host=client.host)})
     except PermissionError:
         send({"failure": "auth"})

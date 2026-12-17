@@ -121,12 +121,18 @@ extension Delegate {
             GiteaCredentials(host: Forge.gitea.host, username: name, password: "test", otp: otp).valid
         }
         precondition(validPassword("alice", "") && validPassword("alice", "012345"))
-        precondition(validPassword(" alice ", "012 345") && !validPassword("alice@example.org", ""))
+        precondition(validPassword(" alice ", "012 345") && validPassword("alice+pr@example.org", ""))
         precondition(!validPassword("alice", "123") && !validPassword("alice:bob", ""))
-        let invalid = GiteaCredentials(host: Forge.gitea.host, username: "alice@example.org", password: "test", otp: "")
-        precondition(invalid.issue == tr("Enter the username from your Gitea profile instead of your email address."))
+        let invalid = GiteaCredentials(host: Forge.gitea.host, username: "alice@@example.org", password: "test", otp: "")
+        precondition(invalid.issue == tr("Check your Gitea username or email address."))
         precondition(GiteaCredentials(host: "", username: "alice", password: "test", otp: "").issue != nil)
         precondition(GiteaCredentials(host: Forge.gitea.host, username: "alice", password: "", otp: "").issue != nil)
+        let login = Inbox()
+        login.authorizing = .gitea
+        login.receive(["next_otp":true], from:.gitea)
+        precondition(login.waitingForCode)
+        login.cancel(.gitea)
+        precondition(!login.waitingForCode && login.authorizing == nil)
         try! testSessionCache()
         let model = Inbox()
         let pr = RosterPR(id: "pr", repo: "o/r", title: "Example", author: "bob", url: "https://git.example.org/o/r/pulls/1",

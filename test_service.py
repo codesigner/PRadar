@@ -19,6 +19,50 @@ USER = {"id": 12, "login": "alice"}
 
 class LoginTests(unittest.TestCase):
     @patch("service.build_opener")
+    def test_email_sign_in(self, opener):
+        for otp in ["", "012345"]:
+            req = opener.return_value.open
+            req.reset_mock()
+            response = req.return_value.__enter__.return_value
+            response.status = 200
+            response.read.side_effect = [json.dumps(USER).encode(), b'{"sha1":"mock"}', json.dumps(USER).encode()]
+            answers, messages = (["234567"] if otp else []), []
+            identity = "alice+test@example.org"
+            config = dict(host=GITEA, login=True, credentials=dict(username=identity, password="test", otp=otp))
+            s.authorize(config, messages.append, answers.pop)
+            self.assertEqual(answers, [])
+            self.assertNotIn("credentials", config)
+            self.assertNotIn(identity, json.dumps(messages))
+            self.assertEqual(messages[0]["session"]["username"], USER["login"])
+            lookup, create, verify = [call.args[0] for call in req.call_args_list]
+            self.assertEqual(lookup.full_url, s.api_root(GITEA) + "user")
+            self.assertEqual(lookup.get_method(), "GET")
+            self.assertEqual(lookup.get_header("Authorization"),
+                             "Basic " + base64.b64encode((identity + ":test").encode()).decode())
+            self.assertEqual(create.full_url, s.api_root(GITEA) + "users/alice/tokens")
+            self.assertEqual(create.get_method(), "POST")
+            self.assertEqual(lookup.get_header("X-gitea-otp"), otp or None)
+            self.assertEqual(create.get_header("X-gitea-otp"), "234567" if otp else None)
+            self.assertEqual(verify.get_header("Authorization"), "token mock")
+
+    @patch("service.password_request")
+    def test_email_login_stops_before_post_on_invalid_identity_or_reused_code(self, send):
+        for login, failure in [("../invalid", "credentials"), ("alice", "otp")]:
+            send.reset_mock()
+            send.return_value = dict(id=12, login=login)
+            with self.assertRaisesRegex(RuntimeError, failure):
+                s.password_login(GITEA, dict(username="alice@example.org", password="test", otp="123456"),
+                                 lambda: "123456")
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0].get_method(), "GET")
+
+    @patch("service.password_request", side_effect=[USER, {"sha1": "mock"}])
+    @patch("service.request", return_value=({"id": 13, "login": "other"}, {}))
+    def test_email_login_checks_account_before_saving(self, request, send):
+        with self.assertRaises(PermissionError):
+            s.authorize(dict(host=GITEA, login=True, credentials=dict(username="alice@example.org", password="test")), self.fail)
+
+    @patch("service.build_opener")
     def test_password_login_and_token_reuse(self, opener):
         post = opener.return_value.open
         response = post.return_value.__enter__.return_value
