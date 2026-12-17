@@ -25,7 +25,7 @@ Connect one account per platform. With both connected, choose **All**, **GitHub*
 
 ## Get started
 
-1. Unzip `PRadar-arm64.zip`, move `PRadar.app` to Applications, and open it. The current build uses an ad hoc signature and has not been notarized by Apple. macOS may block the first launch.
+1. Download the Apple silicon `.dmg` from [Releases](../../releases/latest). Open the disk image and drag **PRadar** onto the **Applications** folder. Once copying finishes, eject the disk image and launch PRadar from Applications. The current build uses an ad hoc signature and has not been notarized by Apple. macOS may block the first launch.
 2. Sign in to either platform. Use the account button in the upper-right corner to connect the other platform or sign out.
 3. Click the bell to enable notifications. Click a PR title to open the PR or the relevant comment in your browser.
 
@@ -91,9 +91,11 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and `build/PRadar-arm64.zip`.
+The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.5.0-arm64.dmg`.
 
-`./test-package.sh` extracts the ZIP into a temporary directory, verifies signatures and dynamic dependencies, and runs the tests and sync worker with an empty home directory and no external tools on `PATH`. Add `--online` to test HTTPS and parsing against a public GitHub PR without signing in. The drawer test briefly opens a separate test window.
+`./package-dmg.sh` can repackage the built app. It uses the bundled interpreter and two checksum-pinned build tools, `ds_store` and `mac_alias`, to position Finder icons and the background. These tools stay in the build cache.
+
+`./test-package.sh` mounts the DMG read-only, checks the Applications shortcut, copies the app into a temporary directory, unmounts the image, verifies signatures and dynamic dependencies, and runs the tests and sync worker with an empty home directory and no external tools on `PATH`. Add `--online` to test HTTPS and parsing against a public GitHub PR without signing in. The drawer test briefly opens a separate test window.
 
 ### Distribution settings
 

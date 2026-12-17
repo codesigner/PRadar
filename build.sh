@@ -26,5 +26,4 @@ codesign --force --sign "${SIGNING_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 rm -rf build/PRadar.app
 mv "$app" build/PRadar.app
-app=build/PRadar.app
-ditto -c -k --keepParent "$app" build/PRadar-arm64.zip
+./package-dmg.sh

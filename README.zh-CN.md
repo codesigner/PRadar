@@ -25,7 +25,7 @@ PRadar 把 **GitHub 和 Gitea 的 PR** 汇总到 macOS 菜单栏。双指从触�
 
 ## 快速开始
 
-1. 解压 `PRadar-arm64.zip`，把 `PRadar.app` 拖入「应用程序」并打开。当前版本使用临时签名，尚未经过 Apple 公证，macOS 首次打开时可能会拦截。
+1. 在 [Releases](../../releases/latest) 下载 Apple 芯片版 `.dmg`，双击打开，将 **PRadar** 拖到右侧的「应用程序」文件夹。复制完成后推出磁盘映像，从「应用程序」启动 PRadar。当前版本使用临时签名，尚未经过 Apple 公证，macOS 首次打开时可能会拦截。
 2. 登录任一平台。点击右上角的账号按钮可以连接另一个平台或退出登录。
 3. 点铃铛开启系统通知。点击 PR 标题可在浏览器打开 PR 或对应的评论。
 
@@ -91,9 +91,11 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。生成的应用和分发包分别是 `build/PRadar.app` 和 `build/PRadar-arm64.zip`。
+首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.5.0-arm64.dmg`。
 
-`./test-package.sh` 在临时目录中解压成品，检查签名和动态库依赖，在空白用户目录和无外部命令的 PATH 下用内置解释器执行单元测试并启动同步程序。加上 `--online` 可匿名读取一个 GitHub 公开 PR，验证 HTTPS 和数据解析。抽屉测试会短暂打开独立测试窗口。
+可运行 `./package-dmg.sh` 重新打包已构建的应用。脚本用内置解释器和经过校验的 `ds_store`、`mac_alias` 设置 Finder 图标位置和安装背景。这两个工具仅保存在构建缓存中。
+
+`./test-package.sh` 以只读方式挂载 DMG，检查「应用程序」快捷方式，将应用复制到临时目录并卸载映像，再检查签名和动态库依赖，在空白用户目录和无外部命令的 PATH 下用内置解释器执行单元测试并启动同步程序。加上 `--online` 可匿名读取一个 GitHub 公开 PR，验证 HTTPS 和数据解析。抽屉测试会短暂打开独立测试窗口。
 
 ### 分发配置
 

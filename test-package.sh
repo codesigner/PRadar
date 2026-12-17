@@ -3,9 +3,26 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+mount="$tmp/volume"
+attached=false
+cleanup() {
+    if $attached; then hdiutil detach "$mount" -quiet || return; fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
 mkdir "$tmp/Clean Mac" "$tmp/home"
-ditto -x -k build/PRadar-arm64.zip "$tmp/Clean Mac"
+version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then version="$version.0"; fi
+image="${PRADAR_DMG:-build/PRadar-$version-arm64.dmg}"
+codesign --verify --strict "$image"
+hdiutil verify -quiet "$image"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$image"
+attached=true
+[[ "$(readlink "$mount/Applications")" == /Applications ]]
+[[ -s "$mount/.DS_Store" && -s "$mount/.background.tiff" && -s "$mount/.VolumeIcon.icns" ]]
+ditto "$mount/PRadar.app" "$tmp/Clean Mac/PRadar.app"
+hdiutil detach -quiet "$mount"
+attached=false
 app="$tmp/Clean Mac/PRadar.app"
 res="$app/Contents/Resources"
 python="$res/Runtime/bin/python3.13"
