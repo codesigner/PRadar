@@ -683,7 +683,7 @@ enum BrandIcon {
     static let app = Bundle.main.url(forResource: "PRadar", withExtension: "icns")
         .flatMap(NSImage.init(contentsOf:)) ?? NSApp.applicationIconImage!
     static let menu: NSImage = {
-        guard let url = Bundle.main.url(forResource: "RadarEyeTemplate", withExtension: "svg"),
+        guard let url = Bundle.main.url(forResource: "GitEyeTemplate", withExtension: "svg"),
               let image = NSImage(contentsOf: url) else { return app }
         image.isTemplate = true
         image.accessibilityDescription = tr("PRadar")
