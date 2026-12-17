@@ -111,8 +111,11 @@
 "Pin sidebar" = "固定侧边栏";
 "Unpin sidebar" = "取消固定侧边栏";
 "Allow Accessibility access to move windows beside PRadar." = "允许「辅助功能」访问后，其他窗口会自动移到侧栏右边。";
-"Allow access" = "去授权";
 "Release for compact mode" = "松开切换为图标栏";
 "Restore sidebar" = "恢复完整侧边栏";
 "Drag farther left for compact mode" = "继续向左拖动可切换为图标栏";
 "Two-finger edge swipe" = "双指边缘滑动";
+"Open Accessibility Settings" = "打开辅助功能设置";
+"Make room for PRadar?" = "让其他窗口为 PRadar 腾出空间？";
+"Not Now" = "暂不";
+"Enable PRadar in Accessibility so it can move and resize other windows when pinned. If PRadar is missing, click + and select it in Applications. Without access, the sidebar stays on top." = "请在「辅助功能」中开启 PRadar，固定侧栏时即可自动移动和缩放其他窗口。若列表中没有 PRadar，请点「+」，从「应用程序」中添加。暂不授权时，侧栏仍会固定并覆盖其他窗口。";

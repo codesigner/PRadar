@@ -54,7 +54,11 @@ final class WindowRoom {
     private var scanning = false
     private var retry = Set<Key>()
 
-    static func requestAccess() {
+    static func openAccessibilitySettings() {
+        guard !AXIsProcessTrusted() else { return }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+           NSWorkspace.shared.open(url) { return }
+        // Fall back to the system permission prompt if Settings cannot open the pane.
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
     }

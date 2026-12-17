@@ -183,6 +183,20 @@ final class Inbox: ObservableObject {
     @Published var willMinimize = false
     var pinChanged: () -> Void = {}
     @Published var needsWindowAccess = false
+    @Published var showingPinGuide = false
+
+    // Only an explicit click should prompt. Restoring a pin and polling stay silent.
+    func togglePin() {
+        pinned.toggle()
+        showingPinGuide = pinned && needsWindowAccess
+    }
+
+    func updateWindowAccess(trusted: Bool) {
+        let missing = pinned && !trusted
+        if needsWindowAccess != missing { needsWindowAccess = missing }
+        if !missing && showingPinGuide { showingPinGuide = false }
+    }
+
     @Published var pinned = UserDefaults.standard.bool(forKey: "drawerPinned") {
         didSet {
             UserDefaults.standard.set(pinned, forKey: "drawerPinned")
@@ -841,7 +855,7 @@ struct Panel: View {
                 Button { inbox.notifications(request: true) } label: {
                     Image(systemName: inbox.alerts ? "bell.fill" : "bell.slash")
                 }.help(inbox.alerts ? tr("Notification settings") : tr("Enable desktop notifications"))
-                Button { inbox.pinned.toggle() } label: {
+                Button(action: inbox.togglePin) {
                     Image(systemName: inbox.pinned ? "pin.fill" : "pin")
                         .foregroundStyle(inbox.pinned ? Color.accentColor : Color.primary)
                 }.help(inbox.pinned ? tr("Unpin sidebar") : tr("Pin sidebar"))
@@ -857,13 +871,16 @@ struct Panel: View {
                     .font(.callout.bold()).foregroundStyle(Color.accentColor).padding(.bottom, 10)
             }
             if inbox.pinned && inbox.needsWindowAccess {
-                HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(tr("Allow Accessibility access to move windows beside PRadar."))
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button(tr("Allow access")) { WindowRoom.requestAccess() }
-                        .controlSize(.small)
-                }.padding(.bottom, 10)
+                    Button(action: WindowRoom.openAccessibilitySettings) {
+                        Text(tr("Open Accessibility Settings")).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.controlSize(.small).buttonStyle(.link)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8).background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.bottom, 10)
             }
             if inbox.showAccounts {
                 AccountView(inbox: inbox).disabled(inbox.preparing)
@@ -965,6 +982,12 @@ struct Panel: View {
                 Button(tr("Quit")) { NSApp.terminate(nil) }.buttonStyle(.borderless)
             }.font(.callout).lineLimit(1).foregroundStyle(.secondary).padding(.top, 10)
         }.padding(.horizontal, inbox.slim ? 8 : inbox.narrow ? 12 : 16).padding(.vertical, 12).frame(minWidth: ResizeHandle.minimumWidth, minHeight: 360)
+        .alert(tr("Make room for PRadar?"), isPresented: $inbox.showingPinGuide) {
+            Button(tr("Open Accessibility Settings"), action: WindowRoom.openAccessibilitySettings)
+            Button(tr("Not Now"), role: .cancel) {}
+        } message: {
+            Text(tr("Enable PRadar in Accessibility so it can move and resize other windows when pinned. If PRadar is missing, click + and select it in Applications. Without access, the sidebar stays on top."))
+        }
         .onReceive(inbox.railSelection) { action in
             inbox.managing = action == .accounts
             if !inbox.managing {
@@ -1107,7 +1130,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
     }
 
     func evaluateHover(at point: NSPoint) {
-        guard inbox.mini else { return }
+        guard inbox.mini, !inbox.showingPinGuide else { return }
         if rail.frame.contains(point) {
             if !expanded { show(focus: false) }
         } else if expanded && !window.frame.contains(point) && inbox.authorizing == nil {
@@ -1153,10 +1176,11 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
     }
 
     private func updateWindowSpace() {
-        guard (expanded || inbox.mini) && inbox.pinned, let screen = (inbox.mini ? rail : window).screen, let primary = NSScreen.screens.first else { return }
+        guard inbox.pinned else { return }
         let trusted = AXIsProcessTrusted()
-        if inbox.needsWindowAccess != !trusted { inbox.needsWindowAccess = !trusted }
-        guard trusted else { return }
+        inbox.updateWindowAccess(trusted: trusted)
+        guard trusted, expanded || inbox.mini, let screen = (inbox.mini ? rail : window).screen,
+              let primary = NSScreen.screens.first else { return }
         room.update(SidebarSpace(screen: screen.frame, visible: screen.visibleFrame,
                                  sidebar: reservedFrame, primaryTop: primary.frame.maxY))
     }
@@ -1166,7 +1190,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         layoutTimer = nil
         if let dragMonitor { NSEvent.removeMonitor(dragMonitor); self.dragMonitor = nil }
         guard inbox.pinned else {
-            inbox.needsWindowAccess = false
+            inbox.updateWindowAccess(trusted: false)
             room.stop()
             return
         }
@@ -1314,7 +1338,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         } as Any)
         #endif
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if let self, event.keyCode == 53, self.expanded, !self.inbox.pinned || self.inbox.mini {
+            if let self, event.keyCode == 53, !self.inbox.showingPinGuide, self.expanded, !self.inbox.pinned || self.inbox.mini {
                 self.hide()
                 return nil
             }
@@ -1385,7 +1409,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         animate(to: 0)
     }
     func hide() {
-        guard expanded, !inbox.pinned || inbox.mini else { return }
+        guard expanded, !inbox.showingPinGuide, !inbox.pinned || inbox.mini else { return }
         inbox.drawerHidden.send()
         expanded = false
         animate(to: -window.frame.width)

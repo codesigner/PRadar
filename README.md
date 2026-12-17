@@ -43,7 +43,7 @@ Only pending events count toward the badge. Two events on one PR count as two. O
 2. **Connect an account.** For GitHub, copy the device code and confirm it in your browser. For Gitea, enter your HTTPS server and choose browser or password sign-in. Use the account button to add the other platform.
 3. **Open a pending event.** Click the owl in the menu bar or swipe in from the left. Switch between **All**, **GitHub** and **Gitea** to filter both queues. The menu bar and notifications always cover both accounts.
 
-Click the **bell** to enable notifications. To let pinned PRadar move other windows, enable **System Settings → Privacy & Security → Accessibility → PRadar**. Without that permission the sidebar floats over your windows.
+Click the **bell** to enable notifications. If PRadar needs permission when you click the pin, choose **Open Accessibility Settings** and turn on **PRadar**. If it is missing, click **+** and select PRadar in Applications. Choose **Not Now** to keep the sidebar on top without moving windows. You can open settings from the sidebar later.
 
 <details>
 <summary>Sign-in options, private repositories and Gitea setup</summary>

@@ -155,6 +155,29 @@ extension Delegate {
         inbox.mini = false
         placeGrip()
         inbox.pinned = false
+        let pinModel = Inbox()
+        var trusted = false
+        pinModel.pinChanged = { [weak pinModel] in pinModel?.updateWindowAccess(trusted: trusted) }
+        pinModel.togglePin()
+        precondition(pinModel.pinned && pinModel.showingPinGuide && pinModel.needsWindowAccess)
+        pinModel.showingPinGuide = false
+        pinModel.updateWindowAccess(trusted: false)
+        precondition(pinModel.pinned && !pinModel.showingPinGuide && pinModel.needsWindowAccess)
+        let restored = Inbox()
+        restored.updateWindowAccess(trusted: false)
+        precondition(restored.pinned && !restored.showingPinGuide && restored.needsWindowAccess)
+        pinModel.togglePin()
+        precondition(!pinModel.needsWindowAccess && !pinModel.showingPinGuide)
+        pinModel.togglePin()
+        precondition(pinModel.showingPinGuide)
+        trusted = true
+        pinModel.updateWindowAccess(trusted: trusted)
+        precondition(!pinModel.showingPinGuide && !pinModel.needsWindowAccess)
+        pinModel.togglePin()
+        pinModel.togglePin()
+        precondition(pinModel.pinned && !pinModel.showingPinGuide && !pinModel.needsWindowAccess)
+        pinModel.togglePin()
+        print("Pin guidance, deferral, restore and grant passed")
         let lang = Bundle.main.preferredLocalizations.first!
         if let expected = ProcessInfo.processInfo.environment["EXPECTED_LANG"] {
             precondition(lang == expected, "Expected \(expected), got \(lang)")
@@ -311,6 +334,23 @@ extension Delegate {
             }
             if ProcessInfo.processInfo.environment["CARD_PREVIEW"] == "roster" {
                 self.inbox.railSelection.send(.reviews)
+            }
+            if ProcessInfo.processInfo.environment["PIN_GUIDE_TEST"] != nil {
+                self.resizeDrawer(160)
+                self.inbox.pinChanged = { [weak self] in self?.inbox.updateWindowAccess(trusted: false) }
+                self.inbox.togglePin()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    guard let sheet = self.window.attachedSheet, sheet.isVisible else {
+                        print("Missing pin guide sheet")
+                        exit(3)
+                    }
+                    print("Pin guide visible", sheet.frame.size)
+                    self.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+                    self.inbox.pinned = false
+                    UserDefaults.standard.removeObject(forKey: "drawerWidth")
+                    exit(0)
+                }
+                return
             }
             let origin = self.window.frame.minX
             self.inbox.pinned = true

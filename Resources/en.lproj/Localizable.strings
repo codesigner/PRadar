@@ -111,8 +111,11 @@
 "Pin sidebar" = "Pin sidebar";
 "Unpin sidebar" = "Unpin sidebar";
 "Allow Accessibility access to move windows beside PRadar." = "Allow Accessibility access to move windows beside PRadar.";
-"Allow access" = "Allow access";
 "Release for compact mode" = "Release for compact mode";
 "Restore sidebar" = "Restore sidebar";
 "Drag farther left for compact mode" = "Drag farther left for compact mode";
 "Two-finger edge swipe" = "Two-finger edge swipe";
+"Open Accessibility Settings" = "Open Accessibility Settings";
+"Make room for PRadar?" = "Make room for PRadar?";
+"Not Now" = "Not Now";
+"Enable PRadar in Accessibility so it can move and resize other windows when pinned. If PRadar is missing, click + and select it in Applications. Without access, the sidebar stays on top." = "Enable PRadar in Accessibility so it can move and resize other windows when pinned. If PRadar is missing, click + and select it in Applications. Without access, the sidebar stays on top.";
