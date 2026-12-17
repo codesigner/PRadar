@@ -1,0 +1,129 @@
+import AppKit
+
+extension Delegate {
+    func runDrawerTest() {
+        let lang = Bundle.main.preferredLocalizations.first!
+        if let expected = ProcessInfo.processInfo.environment["EXPECTED_LANG"] {
+            precondition(lang == expected, "Expected \(expected), got \(lang)")
+        }
+        let name = ["en": "Mention", "zh-Hans": "评论提及", "zh-Hant": "留言提及"]
+        precondition(eventName("评论提及") == name[lang])
+        let notice = String(format: tr("PRadar · %ld pending"), 4)
+        print(lang, notice, eventName("团队邀请"), tr("Review list"))
+        precondition(notice.contains("4"))
+        precondition(Forge.server("https://Git.Example.org:443/") == "git.example.org")
+        precondition(Forge.server("git.example.org:3000") == "git.example.org:3000")
+        for invalid in ["http://git.example.org", "github.com", "a@b", "abc/def", "host:99999", ""] {
+            precondition(Forge.server(invalid) == nil)
+        }
+        UserDefaults.standard.set("git.example.org", forKey: "giteaHost")
+        precondition(Forge.gitea.accepts(URL(string: "https://git.example.org/o/r")!))
+        precondition(!Forge.gitea.accepts(URL(string: "https://git.example.org:3000/o/r")!))
+        let model = Inbox()
+        let pr = RosterPR(id: "pr", repo: "o/r", title: "Example", author: "bob", url: "https://git.example.org/o/r/pulls/1",
+                          number: 1, updated: 1, personal: true, reviewed: true, groups: ["Alpha"])
+        func event(_ id: String) -> Event {
+            Event(id: id, kind: "评论提及", title: pr.title, repo: pr.repo, actor: pr.author, author: pr.author,
+                  target: "alice", url: pr.url + "#comment", state: "open", number: 1, time: Int(Date().timeIntervalSince1970) - (id == "first" ? 120 : 420),
+                  excerpt: nil, answered: false)
+        }
+        let account = UUID().uuidString
+        func load(_ events: [Event]) {
+            model.apply(Snapshot(account: account, login: "alice", error: "", updated: 0, items: events, roster: [pr]))
+        }
+        let first = event("first"), second = event("second")
+        load([])
+        precondition(model.pending == 0 && model.roster.count == 1)
+        load([first, second])
+        precondition(model.roster.isEmpty && model.pending == 2)
+        model.toggle(first)
+        precondition(model.roster.isEmpty && model.pending == 1)
+        model.toggle(second)
+        precondition(model.roster.count == 1 && model.pending == 0)
+        model.toggle(first)
+        precondition(model.roster.isEmpty && model.pending == 1)
+        let gitHubAccount = "github.com-" + account
+        let gh = RosterPR(id: "gh", repo: pr.repo, title: pr.title, author: pr.author,
+                          url: "https://github.com/o/r/pull/1", number: 1, updated: 1,
+                          personal: true, reviewed: false, groups: [])
+        model.apply(Snapshot(account: gitHubAccount, login: "me", error: "", updated: 0, items: [], roster: [gh]))
+        precondition(model.roster.count == 1 && model.roster.first?.forge == .github)
+        precondition(ForgeIcon.icons.count == 2 && model.multiplePlatforms)
+        model.platform = .github
+        precondition(model.visibleItems.isEmpty && model.visibleRoster.count == 1 && model.pending == 1)
+        let gitEvent = Event(id: first.id, kind: "个人邀请", title: "GitHub review", repo: gh.repo,
+            actor: "bob", author: "bob", target: "me", url: gh.url, state: "open", number: 1,
+            time: Int(Date().timeIntervalSince1970), excerpt: nil, answered: false)
+        let gitSnapshot = Snapshot(account: gitHubAccount, login: "me", error: "", updated: 0, items: [gitEvent], roster: [gh])
+        model.apply(gitSnapshot)
+        precondition(model.countPending(.github) == 1 && model.countPending(.gitea) == 1 && model.pending == 2)
+        precondition(model.visibleItems.count == 1 && model.visibleRoster.isEmpty)
+        model.toggle(model.visibleItems[0])
+        precondition(model.pending == 1 && model.visibleRoster.count == 1 && model.countPending(.github) == 0)
+        model.platform = .gitea
+        precondition(model.visibleItems.count == 2 && model.visibleRoster.isEmpty)
+        model.platform = nil
+        precondition(model.visibleItems.count == 3 && model.visibleRoster.count == 1)
+        UserDefaults.standard.removeObject(forKey: "done." + gitHubAccount)
+        UserDefaults.standard.removeObject(forKey: "done." + account)
+        print("Queue priority, multiple events, handling and restoration passed")
+        func stroke(_ start: Float, _ end: Float) {
+            func pair(_ x: Float) -> [Contact] {
+                [Contact(id: 1, x: x, y: 0.5), Contact(id: 2, x: x + 0.1, y: 0.5)]
+            }
+            var swipe = Swipe()
+            _ = swipe.sample(pair(start), time: 0)
+            if let action = swipe.sample(pair(end), time: 0.2) { handle(action) }
+        }
+        if ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] == nil {
+            inbox.apply(Snapshot(account: account, login: "example", error: "", updated: 0, items: [first,second], roster: [pr]))
+            precondition(!inbox.multiplePlatforms)
+            inbox.apply(gitSnapshot)
+        }
+        precondition(!expanded && grip.isVisible)
+        stroke(0.35, 0.65)
+        precondition(!expanded && !window.isVisible)
+        stroke(0.02, 0.25)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            guard self.expanded, self.window.isVisible,
+                  let screen = self.window.screen,
+                  abs(self.window.frame.minX - screen.visibleFrame.minX - 8) < 1,
+                  self.surface.frame.minX == 0 else { print("Open failed"); exit(1) }
+            print("Left drawer visible", self.window.frame)
+            let origin = self.window.frame.minX
+            let handle = self.resizeHandle
+            func event(_ type: NSEvent.EventType, _ x: CGFloat, clicks: Int = 1) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 120), modifierFlags: [],
+                                   timestamp: 0, windowNumber: self.window.windowNumber, context: nil,
+                                   eventNumber: 1, clickCount: clicks, pressure: 1)!
+            }
+            precondition(self.surface.hitTest(NSPoint(x: self.window.frame.width - 6, y: 120)) === handle)
+            handle.mouseDown(with: event(.leftMouseDown, self.window.frame.width - 6))
+            handle.mouseDragged(with: event(.leftMouseDragged, 100))
+            precondition(self.window.frame.width == 360 && self.window.frame.minX == origin)
+            if let dir = ProcessInfo.processInfo.environment["PREVIEW_DIR"] {
+                self.surface.layoutSubtreeIfNeeded()
+                let bounds = self.surface.bounds
+                let bitmap = self.surface.bitmapImageRepForCachingDisplay(in: bounds)!
+                self.surface.cacheDisplay(in: bounds, to: bitmap)
+                try! bitmap.representation(using: .png, properties: [:])!.write(
+                    to: URL(fileURLWithPath: dir).appendingPathComponent(lang + ".png"))
+            }
+            handle.mouseDragged(with: event(.leftMouseDragged, 634))
+            handle.mouseUp(with: event(.leftMouseUp, 634))
+            precondition(self.window.frame.width == 640 && self.surface.frame.width == 640)
+            precondition(self.preferredWidth == 640 && self.window.frame.minX == origin)
+            self.show()
+            precondition(self.window.frame.width == 640 && handle.frame.maxX == 640)
+            handle.mouseDown(with: event(.leftMouseDown, 634, clicks: 2))
+            precondition(self.window.frame.width == 490 && self.preferredWidth == 490)
+            print("Width drag, persistence, left alignment and double-click reset passed")
+            stroke(0.5, 0.25)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                guard !self.expanded, !self.window.isVisible, self.grip.isVisible else { print("Close failed"); exit(2) }
+                print("Drawer closed and grip restored")
+                exit(0)
+            }
+        }
+    }
+}

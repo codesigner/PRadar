@@ -1,0 +1,774 @@
+import SwiftUI
+import AppKit
+import UserNotifications
+
+func tr(_ key: String) -> String {
+    NSLocalizedString(key, comment: "")
+}
+
+// Keep feed values stable across language changes and existing cached records.
+func eventName(_ kind: String) -> String {
+    switch kind {
+    case "个人邀请": return tr("Direct request")
+    case "团队邀请": return tr("Team request")
+    case "重新评审": return tr("Re-review")
+    case "评论提及": return tr("Mention")
+    case "全部类型": return tr("All types")
+    default: return kind
+    }
+}
+
+struct Event: Decodable, Identifiable {
+    var id: String
+    let kind, title, repo, actor, author, target, url, state: String
+    let number, time: Int
+    let excerpt: String?
+    let answered: Bool
+    var forge: Forge { URL(string: url)?.host == Forge.github.host ? .github : .gitea }
+    var prKey: String { "\(forge.host)/\(repo)#\(number)" }
+    var link: URL? {
+        guard let u = URL(string: url), forge.accepts(u) else { return nil }
+        return u
+    }
+    var style: (String, Color) {
+        switch kind {
+        case "个人邀请": return ("person.fill", .blue)
+        case "团队邀请": return ("person.2.fill", .purple)
+        case "重新评审": return ("arrow.triangle.2.circlepath", .orange)
+        default: return ("at", .teal)
+        }
+    }
+}
+
+struct RosterPR: Decodable, Identifiable {
+    let id, repo, title, author, url: String
+    let number, updated: Int
+    let personal, reviewed: Bool
+    let groups: [String]
+    var forge: Forge { URL(string: url)?.host == Forge.github.host ? .github : .gitea }
+    var prKey: String { "\(forge.host)/\(repo)#\(number)" }
+    var source: String { ((personal ? [tr("Direct")] : []) + groups).joined(separator: " · ") }
+}
+
+struct Snapshot: Decodable {
+    let account, login, error: String
+    let updated: Int
+    var failedCount: Int? = nil
+    let items: [Event]
+    let roster: [RosterPR]
+}
+
+final class Inbox: ObservableObject {
+    @Published var data: Snapshot?
+    @Published var names: [Forge:String] = [:]
+    @Published var problems: [Forge:String] = [:]
+    @Published var codes: [Forge:String] = [:]
+    @Published var authorizing: Forge?
+    @Published var managing = false
+    @Published var workers: [Forge:Worker] = [:]
+    @Published var done = Set<String>()
+    var snapshots: [Forge:Snapshot] = [:]
+    var busy: Bool { !workers.isEmpty }
+    var showAccounts: Bool { managing || (data == nil && !busy) || authorizing != nil }
+    var error: String { Forge.allCases.compactMap { f in problems[f].map { f.name + " · " + $0 } }.joined(separator: "\n") }
+    var present: () -> Void = {}
+    @Published var alerts = false
+    @Published var showCurrent = 0
+    @Published var edgeEnabled = UserDefaults.standard.object(forKey: "edgeEnabled") as? Bool ?? true
+    @Published var unavailable = false
+    func setEdge(_ enabled: Bool) {
+        edgeEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "edgeEnabled")
+        if enabled { unavailable = !Trackpad.shared.start() }
+        else { Trackpad.shared.stop(); unavailable = false }
+    }
+    var badge: (Int) -> Void = { _ in }
+    var items: [Event] { data?.items ?? [] }
+    var roster: [RosterPR] {
+        let active = Set(items.filter { !handled($0) }.map(\.prKey))
+        return (data?.roster ?? []).filter { !active.contains($0.prKey) }
+    }
+    // Scope only the displayed queues. Notifications and the badge always use the full inbox.
+    @Published var platform: Forge?
+    var multiplePlatforms: Bool { Forge.allCases.allSatisfy { snapshots[$0] != nil || $0.linked } }
+    var visibleItems: [Event] {
+        guard let platform else { return items }
+        return items.filter { $0.forge == platform }
+    }
+    var visibleRoster: [RosterPR] {
+        guard let platform else { return roster }
+        return roster.filter { $0.forge == platform }
+    }
+    func countPending(_ source: Forge?) -> Int {
+        items.reduce(0) { total, e in
+            total + ((source == nil || e.forge == source) && !handled(e) ? 1 : 0)
+        }
+    }
+    var pending: Int { countPending(nil) }
+    func handled(_ e: Event) -> Bool { e.answered || done.contains(e.id) }
+    func toggle(_ e: Event) {
+        guard let snapshot = snapshots[e.forge], !e.answered else { return }
+        let key = "done." + snapshot.account
+        var local = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        if local.contains(e.id) { local.remove(e.id) } else { local.insert(e.id) }
+        UserDefaults.standard.set(Array(local), forKey: key)
+        combine()
+    }
+    func cancel(_ forge: Forge) {
+        workers.removeValue(forKey: forge)?.stop()
+        if authorizing == forge { authorizing = nil }
+        codes[forge] = nil
+    }
+    func disconnect(_ forge: Forge) {
+        cancel(forge)
+        do { try forge.remove() } catch { problems[forge] = tr("Keychain unavailable"); return }
+        platform = nil
+        snapshots[forge] = nil
+        names[forge] = nil
+        problems[forge] = nil
+        combine()
+        if data == nil {
+            lastSummary = ""
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["review-inbox"])
+        }
+    }
+    func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil) {
+        guard authorizing == nil, !forge.host.isEmpty else { return }
+        cancel(forge)
+        authorizing = forge
+        managing = true
+        start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken)
+    }
+    func refresh() {
+        notifications(request: false)
+        for f in Forge.allCases where f.linked && workers[f] == nil {
+            start(f, login: false, includePrivate: false)
+        }
+    }
+    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil) {
+        let worker = Worker(f)
+        worker.personalToken = personalToken
+        workers[f] = worker
+        problems[f] = nil
+        DispatchQueue.global(qos: .utility).async {
+            var failure = "network"
+            do {
+                try worker.run(login: login, includePrivate: includePrivate) { message in
+                    DispatchQueue.main.async {
+                        guard self.workers[f]?.id == worker.id else { return }
+                        self.receive(message, from: f)
+                    }
+                }
+            } catch LoginError.keychain { failure = "keychain" }
+            catch {}
+            let reason = failure
+            DispatchQueue.main.async {
+                guard self.workers[f]?.id == worker.id else { return }
+                self.receive(["failure":reason], from:f)
+            }
+        }
+    }
+    func receive(_ message: [String:Any], from forge: Forge) {
+        if let raw = message["url"] as? String, let url = URL(string: raw),
+           forge.accepts(url) {
+            codes[forge] = message["code"] as? String
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if let session = message["session"] as? [String:Any] {
+            do { try forge.save(session) } catch {
+                cancel(forge); problems[forge] = tr("Keychain unavailable"); return
+            }
+            names[forge] = session["username"] as? String
+            codes[forge] = nil
+            if authorizing == forge {
+                authorizing = nil
+                managing = false
+                present()
+            }
+            return
+        }
+        let wasLogin = authorizing == forge
+        cancel(forge)
+        if let raw = message["snapshot"],
+           let bytes = try? JSONSerialization.data(withJSONObject: raw),
+           let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes),
+           snapshot.account.hasPrefix(forge.host + "-") {
+            apply(snapshot)
+        } else {
+            problems[forge] = problem(message["failure"] as? String ?? "network")
+        }
+        if wasLogin { present() }
+    }
+    func problem(_ code: String) -> String {
+        switch code {
+        case "token": return tr("Check the Gitea token and its permissions.")
+        case "client": return tr("Browser sign-in is unavailable in this build.")
+        case "auth": return tr("Authorization expired or declined. Sign in again.")
+        case "access": return tr("Check repository and organization access.")
+        case "rate": return tr("API rate limit reached. Will retry automatically.")
+        case "incomplete": return tr("GitHub search results were incomplete.")
+        case "keychain": return tr("Keychain unavailable")
+        default: return tr("Sync failed. Check your network connection.")
+        }
+    }
+    func apply(_ value: Snapshot) {
+        let f: Forge = value.account.hasPrefix("github.com-") ? .github : .gitea
+        names[f] = value.login
+        let normalized = value.items.map { original -> Event in
+            var item = original
+            if f == .github { item.id = value.account + "/" + item.id }
+            return item
+        }
+        snapshots[f] = Snapshot(account: value.account, login: value.login, error: value.error,
+                                updated: value.updated, items: normalized, roster: value.roster)
+        if let failed = value.failedCount, failed > 0 {
+            problems[f] = String(format: tr("PRs that failed to load: %ld. Retrying automatically."), failed)
+        } else {
+            problems[f] = value.error.isEmpty ? nil : problem(value.error)
+        }
+        let defaults = UserDefaults.standard
+        let key = "seen." + value.account
+        let previous = defaults.stringArray(forKey: key)
+        let seen = Set(previous ?? [])
+        let handled = Set(defaults.stringArray(forKey: "done." + value.account) ?? [])
+        let announce = value.updated > 0 && previous != nil && normalized.contains {
+            !$0.answered && !handled.contains($0.id) && !seen.contains($0.id)
+        }
+        if announce { showCurrent += 1 }
+        if value.updated > 0 { defaults.set(normalized.map(\.id), forKey: key) }
+        combine(announce: announce)
+    }
+    func combine(announce: Bool = false) {
+        let parts = Forge.allCases.compactMap { snapshots[$0] }
+        done = Set(parts.flatMap { UserDefaults.standard.stringArray(forKey: "done." + $0.account) ?? [] })
+        data = parts.isEmpty ? nil : Snapshot(account: parts.map(\.account).joined(separator: "|"),
+            login: parts.map(\.login).joined(separator: " · @"), error: error,
+            updated: parts.map(\.updated).max() ?? 0,
+            items: parts.flatMap(\.items).sorted { $0.time > $1.time },
+            roster: parts.flatMap(\.roster).sorted { $0.updated > $1.updated })
+        badge(pending)
+        updateSummary(announce: announce)
+    }
+    private var lastSummary = ""
+    func updateSummary(announce: Bool = false) {
+        guard alerts, let data, data.updated > 0 else { return }
+        let center = UNUserNotificationCenter.current()
+        let id = "review-inbox"
+        let waiting = items.filter { !handled($0) }
+        let signature = data.account + "|" + waiting.map { $0.id + $0.title }.joined(separator: "|")
+        guard signature != lastSummary else { return }
+        lastSummary = signature
+        if waiting.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            return
+        }
+        let message = UNMutableNotificationContent()
+        message.title = String(format: tr("PRadar · %ld pending"), waiting.count)
+        message.body = waiting.prefix(3).map {
+            "\(eventName($0.kind)) #\($0.number)  " + String($0.title.prefix(38))
+        }.joined(separator: "\n")
+        message.interruptionLevel = announce ? .active : .passive
+        if announce { message.sound = .default }
+        center.add(.init(identifier: id, content: message, trigger: nil)) { error in
+            if error != nil {
+                DispatchQueue.main.async { self.lastSummary = "" }
+            }
+        }
+    }
+    func notifications(request: Bool) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            if request && settings.authorizationStatus == .notDetermined {
+                center.requestAuthorization(options: [.alert, .sound]) { _,_ in self.notifications(request: false) }
+            } else {
+                DispatchQueue.main.async {
+                    self.alerts = settings.authorizationStatus == .authorized
+                    if self.alerts { self.updateSummary() } else { self.lastSummary = "" }
+                    if request {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Card: View {
+    @ObservedObject var inbox: Inbox
+    let e: Event
+    @State private var hovered = false
+    var done: Bool { inbox.handled(e) }
+    var metadata: some View {
+        let date = Date(timeIntervalSince1970: Double(e.time))
+        return HStack {
+                Label(eventName(e.kind), systemImage: e.style.0).foregroundStyle(e.style.1)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(e.style.1.opacity(0.1), in: Capsule())
+                ForgeIcon(forge: e.forge)
+                Text(verbatim: "\(e.repo) #\(e.number)").lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if e.state == "closed" { Text(tr("Closed")) }
+                if done {
+                    Text(tr("Done")).foregroundStyle(.secondary)
+                    Text(date, style: .date).help(tr("Event time") + " " + date.formatted())
+                } else {
+                    Text(tr("Waiting")).foregroundStyle(.secondary)
+                    Text(date, style: .relative).help(date.formatted()).monospacedDigit()
+                }
+            }.font(.system(size: 12, weight: .medium))
+    }
+    var footer: some View {
+        let byline = tr("Author") + " " + e.author + (e.actor.isEmpty ? "" : "  ·  \(e.actor) → \(e.target)")
+        return HStack {
+                Text(byline)
+                    .lineLimit(1).foregroundStyle(.secondary)
+                Spacer()
+                if e.answered {
+                    Label(tr("Review submitted"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else {
+                    Button(done ? tr("Reopen") : tr("Mark done")) { inbox.toggle(e) }.controlSize(.small)
+                }
+            }.font(.callout)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            metadata
+            Button {
+                if let link = e.link { NSWorkspace.shared.open(link) }
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(e.title).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
+                    Image(systemName: "arrow.up.right").font(.caption)
+                }.foregroundColor(hovered ? .accentColor : .primary)
+            }.buttonStyle(.plain).onHover { hovered = $0 }.help(tr("Open in browser"))
+            if let excerpt = e.excerpt { Text(excerpt).lineLimit(3).foregroundStyle(.secondary) }
+            footer
+        }.padding(14).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.07)))
+    }
+}
+
+struct RosterCard: View {
+    let pr: RosterPR
+    var body: some View {
+        let date = Date(timeIntervalSince1970: Double(pr.updated))
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                ForgeIcon(forge: pr.forge)
+                Text(verbatim: "\(pr.repo) #\(pr.number)").lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Text(tr("Updated"))
+                Text(date, style: .date).help(date.formatted())
+            }.font(.callout).foregroundStyle(.secondary)
+            Button {
+                if let url = URL(string: pr.url), pr.forge.accepts(url) {
+                    NSWorkspace.shared.open(url)
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(pr.title).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
+                    Image(systemName: "arrow.up.right").font(.caption)
+                }
+            }.buttonStyle(.plain).help(tr("Open PR in browser"))
+            HStack {
+                Label(pr.source, systemImage: pr.groups.isEmpty ? "person.fill" : "person.2.fill")
+                    .foregroundStyle(pr.groups.isEmpty ? Color.blue : Color.purple)
+                Text(tr("Author") + " " + pr.author).foregroundStyle(.secondary)
+                Spacer()
+                if pr.reviewed { Label(tr("Reviewed"), systemImage: "checkmark.circle").foregroundStyle(.green) }
+            }.font(.callout)
+        }.padding(14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.07)))
+    }
+}
+
+struct Panel: View {
+    @ObservedObject var inbox: Inbox
+    let dismiss: () -> Void
+    @State private var showingRoster = false
+    @State private var tab = 0
+    @State private var kind = "全部类型"
+    var filtered: [Event] {
+        inbox.visibleItems.filter { e in
+            (kind == "全部类型" || kind == e.kind) && (tab == 2 || inbox.handled(e) == (tab == 1))
+        }
+    }
+    func platformButton(_ source: Forge?) -> some View {
+        let selected = inbox.platform == source
+        return Button {
+            inbox.platform = source
+        } label: {
+            HStack(spacing: 5) {
+                if let source { ForgeIcon(forge: source, size: 15) }
+                Text(source?.name ?? tr("All")).fontWeight(selected ? .semibold : .regular)
+                Text(String(inbox.countPending(source))).monospacedDigit()
+                    .foregroundColor(selected ? .accentColor : .secondary)
+            }
+            .lineLimit(1).minimumScaleFactor(0.78)
+            .frame(maxWidth: .infinity, minHeight: 29)
+            .background(selected ? Color.accentColor.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    var tabs: some View {
+        Picker("", selection: $tab) {
+            Text(tr("Pending")).tag(0)
+            Text(tr("Done") + " \(inbox.visibleItems.count - inbox.countPending(inbox.platform))").tag(1)
+            Text(tr("All") + " \(inbox.visibleItems.count)").tag(2)
+        }.labelsHidden().pickerStyle(.segmented)
+    }
+    var typeFilter: some View {
+        Picker("", selection: $kind) {
+            ForEach(["全部类型","个人邀请","团队邀请","重新评审","评论提及"], id: \.self) { Text(eventName($0)).tag($0) }
+        }.labelsHidden().frame(width: 142)
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "tray.full.fill").font(.title).foregroundStyle(Color.accentColor)
+                Text(tr("PRadar")).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
+                if let login = inbox.platform.flatMap({ inbox.names[$0] }) ?? inbox.data?.login {
+                    Text("@" + login).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { inbox.managing.toggle() } label: {
+                    Image(systemName: inbox.showAccounts && inbox.data != nil ? "tray.full" : "person.crop.circle")
+                }.help(tr("Accounts"))
+                Button { inbox.notifications(request: true) } label: {
+                    Image(systemName: inbox.alerts ? "bell.fill" : "bell.slash")
+                }.help(inbox.alerts ? tr("Notification settings") : tr("Enable desktop notifications"))
+                Button(action: dismiss) { Image(systemName: "chevron.left.2") }.help(tr("Hide sidebar (Esc)"))
+                Button { inbox.refresh() } label: { Image(systemName: "arrow.clockwise") }
+                    .disabled(inbox.busy).help(tr("Refresh"))
+            }.buttonStyle(.borderless).padding(.bottom, 15)
+            if inbox.showAccounts {
+                AccountView(inbox: inbox)
+                if inbox.data != nil && inbox.authorizing == nil {
+                    Button(tr("Back to inbox")) { inbox.managing = false }.padding(.bottom, 8)
+                }
+            } else {
+            if inbox.multiplePlatforms {
+                HStack(spacing: 3) {
+                    platformButton(nil)
+                    platformButton(.github)
+                    platformButton(.gitea)
+                }.padding(3).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+                    .padding(.bottom, 9)
+            }
+            Picker(tr("Queue"), selection: $showingRoster) {
+                Text(tr("Events") + " \(inbox.countPending(inbox.platform))").tag(false)
+                Text(tr("Review list") + " \(inbox.visibleRoster.count)").tag(true)
+            }.labelsHidden().pickerStyle(.segmented).controlSize(.large).padding(.bottom, 10)
+            if showingRoster {
+                Text(tr("Open PRs where you or your team are reviewers and no events are pending."))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack { tabs; typeFilter }
+                    VStack(alignment: .trailing, spacing: 8) { tabs; typeFilter }
+                }.padding(.bottom, 10)
+            }
+            if !inbox.error.isEmpty {
+                Label(inbox.error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).padding(.bottom, 8)
+            }
+            HStack {
+                Toggle(tr("Swipe right from the left edge with two fingers"), isOn: Binding(get: { inbox.edgeEnabled }, set: inbox.setEdge))
+                    .toggleStyle(.switch).controlSize(.small)
+                Spacer()
+                if inbox.unavailable { Text(tr("Gesture unavailable")).foregroundStyle(.orange) }
+                else if inbox.edgeEnabled { Text(tr("Swipe left to hide")) }
+            }.font(.caption).foregroundStyle(.secondary).padding(.bottom, 9)
+                .help(tr("Gestures are processed on this Mac. Only swipes from the left edge open the panel."))
+            Divider()
+            if showingRoster ? inbox.visibleRoster.isEmpty : filtered.isEmpty {
+                VStack(spacing: 12) {
+                    if inbox.busy { ProgressView() }
+                    else { Image(systemName: inbox.error.isEmpty ? "checkmark.circle" : "wifi.exclamationmark").font(.largeTitle) }
+                    Text(inbox.busy ? tr("Syncing…") : !inbox.error.isEmpty ? tr("Waiting to retry") : showingRoster ? tr("No other PRs to review") : tab == 0 && kind == "全部类型" ? tr("You're all caught up") : tr("No matching events"))
+                }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        if showingRoster {
+                            ForEach(inbox.visibleRoster, id: \.prKey) { RosterCard(pr: $0) }
+                        } else {
+                            ForEach(filtered) { Card(inbox: inbox, e: $0) }
+                        }
+                    }.padding(.vertical, 12).padding(.horizontal, 2)
+                }.id(showingRoster).id(inbox.platform)
+            }
+            }
+            Divider()
+            HStack {
+                if inbox.busy { ProgressView().controlSize(.small); Text(tr("Syncing…")) }
+                else if let d = inbox.data, d.updated > 0 {
+                    Text(tr("Last sync") + " " + Date(timeIntervalSince1970: Double(d.updated)).formatted(date: .omitted, time: .standard))
+                }
+                Spacer()
+                Text(tr("Every 60s"))
+                Divider().frame(height: 12)
+                Button(tr("Quit")) { NSApp.terminate(nil) }.buttonStyle(.borderless)
+            }.font(.callout).foregroundStyle(.secondary).padding(.top, 10)
+        }.padding(.horizontal, 16).padding(.vertical, 12).frame(minWidth: 360, minHeight: 360)
+        .onChange(of: inbox.showCurrent) { _ in
+            if !NSApp.windows.contains(where: { $0 is DrawerPanel && $0.isVisible }) {
+                inbox.platform = nil
+                showingRoster = false
+                tab = 0
+                kind = "全部类型"
+            }
+        }
+    }
+}
+
+final class ResizeHandle: NSView {
+    static let defaultWidth: CGFloat = 490
+    var resize: (CGFloat) -> Void = { _ in }
+    private var offset: CGFloat?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        if event.clickCount == 2 {
+            offset = nil
+            resize(Self.defaultWidth)
+        } else {
+            offset = window.frame.width - event.locationInWindow.x
+        }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if let offset { resize(event.locationInWindow.x + offset) }
+    }
+    override func mouseUp(with event: NSEvent) { offset = nil }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.secondaryLabelColor.withAlphaComponent(0.55).setFill()
+        NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1.5, y: bounds.midY - 23,
+                                        width: 3, height: 46), xRadius: 1.5, yRadius: 1.5).fill()
+    }
+}
+
+final class DrawerPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           let editor = firstResponder as? NSTextView {
+            switch event.charactersIgnoringModifiers {
+            case "v": editor.paste(nil)
+            case "a": editor.selectAll(nil)
+            case "x": editor.cut(nil)
+            case "c": editor.copy(nil)
+            default: return super.performKeyEquivalent(with: event)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+    override var canBecomeMain: Bool { false }
+    var dismiss: () -> Void = {}
+    override func cancelOperation(_ sender: Any?) { dismiss() }
+}
+
+final class EdgeGrip: NSView {
+    var open: () -> Void = {}
+    private var start: CGFloat = 0
+    private var pulled = false
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        start = NSEvent.mouseLocation.x
+        pulled = false
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if !pulled && NSEvent.mouseLocation.x - start > 8 {
+            pulled = true
+            open()
+        }
+    }
+    override func mouseUp(with event: NSEvent) { if !pulled { open() } }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.48).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        NSColor.white.withAlphaComponent(0.86).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4.5, dy: 14), xRadius: 1.5, yRadius: 1.5).fill()
+    }
+}
+
+final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    let inbox = Inbox()
+    let window = DrawerPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+    let grip = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                       backing: .buffered, defer: false)
+    let surface = NSVisualEffectView()
+    let resizeHandle = ResizeHandle()
+    var preferredWidth: CGFloat {
+        (UserDefaults.standard.object(forKey: "drawerWidth") as? Double) ?? ResizeHandle.defaultWidth
+    }
+    func layoutContent() {
+        surface.subviews.first?.frame = surface.bounds
+        resizeHandle.frame = NSRect(x: surface.bounds.width - 12, y: 16, width: 12,
+                                    height: max(0, surface.bounds.height - 32))
+    }
+    func resizeDrawer(_ width: CGFloat) {
+        guard expanded, let screen = window.screen else { return }
+        let newWidth = min(max(360, width.rounded()), screen.visibleFrame.width - 16)
+        guard newWidth != window.frame.width else { return }
+        var rect = window.frame
+        rect.size.width = newWidth
+        window.setFrame(rect, display: false)
+        surface.frame = NSRect(origin: .zero, size: rect.size)
+        layoutContent()
+        UserDefaults.standard.set(Double(newWidth), forKey: "drawerWidth")
+    }
+    var status: NSStatusItem!
+    var expanded = false
+    var motion = 0
+    var monitors: [Any] = []
+    let mouseMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        inbox.notifications(request: false)
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.image = NSImage(systemSymbolName: "tray.full", accessibilityDescription: tr("PRadar"))
+        status.button?.target = self
+        status.button?.action = #selector(toggle)
+        status.button?.toolTip = tr("Show or hide PRadar")
+        inbox.badge = { [weak self] count in self?.status.button?.title = " \(count)" }
+        for panel in [window, grip] {
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            panel.hidesOnDeactivate = false
+            panel.isReleasedWhenClosed = false
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.animationBehavior = .none
+        }
+        let handle = EdgeGrip(frame: NSRect(x: 0, y: 0, width: 12, height: 64))
+        handle.toolTip = tr("Click or drag right to open PRadar")
+        handle.open = { [weak self] in self?.show() }
+        grip.contentView = handle
+        grip.becomesKeyOnlyIfNeeded = true
+        window.title = "PRadar"
+        window.dismiss = { [weak self] in self?.hide() }
+        let clip = NSView()
+        clip.wantsLayer = true
+        clip.layer?.masksToBounds = true
+        window.contentView = clip
+        surface.material = .hudWindow
+        surface.state = .active
+        surface.wantsLayer = true
+        surface.layer?.cornerRadius = 20
+        surface.layer?.masksToBounds = true
+        surface.layer?.borderWidth = 1
+        surface.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
+        clip.addSubview(surface)
+        let host = NSHostingView(rootView: Panel(inbox: inbox, dismiss: { [weak self] in self?.hide() }))
+        host.autoresizingMask = [.width, .height]
+        surface.addSubview(host)
+        host.frame = surface.bounds
+        resizeHandle.resize = { [weak self] width in self?.resizeDrawer(width) }
+        resizeHandle.toolTip = tr("Drag to resize. Double-click to reset.")
+        surface.addSubview(resizeHandle)
+        #if !DRAWER_TEST
+        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] _ in
+            if self?.inbox.authorizing == nil { self?.hide() }
+        } as Any)
+        #endif
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53, self?.expanded == true { self?.hide(); return nil }
+            return event
+        } as Any)
+        Trackpad.shared.onGesture = { [weak self] action in self?.handle(action) }
+        placeGrip()
+        #if DRAWER_TEST
+        runDrawerTest()
+        #else
+        inbox.present = { [weak self] in self?.show() }
+        if !Forge.allCases.contains(where: { $0.linked }) {
+            inbox.managing = true
+            show()
+        }
+        inbox.setEdge(inbox.edgeEnabled)
+        if CommandLine.arguments.contains("--check-edge") {
+            print("edge active", inbox.edgeEnabled && !inbox.unavailable)
+            fflush(stdout)
+        }
+        inbox.refresh()
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.inbox.refresh() }
+        #endif
+    }
+    func handle(_ action: Swipe.Action) {
+        guard inbox.edgeEnabled else { return }
+        switch action {
+        case .open: if !expanded { show() }
+        case .close: hide()
+        }
+    }
+    func applicationWillTerminate(_ notification: Notification) { Trackpad.shared.stop() }
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        if expanded { show() } else { placeGrip() }
+    }
+    func placeGrip() {
+        guard let frame = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        grip.setFrame(NSRect(x: frame.minX, y: frame.midY - 32, width: 12, height: 64), display: true)
+        grip.orderFrontRegardless()
+    }
+    @objc func toggle() { if expanded { hide() } else { show() } }
+    func show() {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        let frame = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+        let width = min(max(360, preferredWidth), frame.width)
+        let rect = NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height)
+        grip.orderOut(nil)
+        window.setFrame(rect, display: true)
+        surface.frame = NSRect(x: expanded ? 0 : -width, y: 0, width: width, height: rect.height)
+        layoutContent()
+        expanded = true
+        window.makeKeyAndOrderFront(nil)
+        animate(to: 0)
+    }
+    func hide() {
+        guard expanded else { return }
+        expanded = false
+        animate(to: -window.frame.width)
+    }
+    func animate(to x: CGFloat) {
+        motion += 1
+        let generation = motion
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            surface.animator().setFrameOrigin(NSPoint(x: x, y: 0))
+        } completionHandler: { [weak self] in
+            guard let self, self.motion == generation, !self.expanded else { return }
+            self.window.orderOut(nil)
+            self.placeGrip()
+        }
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
+    func applicationDidBecomeActive(_ notification: Notification) { inbox.notifications(request: false) }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion(notification.request.content.interruptionLevel == .passive ? [.list] : [.list, .banner, .sound])
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completion: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            if let raw = response.notification.request.content.userInfo["url"] as? String,
+               let url = self.inbox.items.first(where: { $0.url == raw })?.link { NSWorkspace.shared.open(url) }
+            else { self.show() }
+            completion()
+        }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = Delegate()
+app.delegate = delegate
+app.run()

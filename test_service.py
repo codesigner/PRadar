@@ -1,0 +1,121 @@
+import base64
+import hashlib
+import json
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
+
+import feed
+import github_feed
+import service as s
+
+GITEA = "git.example.org"
+USER = {"id": 12, "login": "alice"}
+
+
+class LoginTests(unittest.TestCase):
+    def test_host_validation(self):
+        self.assertEqual(s.api_root("forge.example.org:3000"), "https://forge.example.org:3000/api/v1/")
+        for invalid in ("", "../a", "a@b", "example.org?x", "https://example.org", "github.com:443", "a:99999"):
+            with self.assertRaises(RuntimeError):
+                s.api_root(invalid)
+
+    @patch("service.request")
+    def test_session_pinned_to_host(self, request):
+        with self.assertRaises(PermissionError):
+            s.authorize({"host":"other.example.org", "session":{"host": GITEA}}, self.fail)
+        request.assert_not_called()
+
+    @patch("service.build_opener")
+    def test_personal_token_and_resume(self, opener):
+        request = opener.return_value.open
+        request.return_value.__enter__.return_value.read.return_value = json.dumps(USER).encode()
+        config = dict(host=GITEA, login=True, personal_token=" fake-token ")
+        messages = []
+        s.authorize(config, messages.append)
+        self.assertNotIn("personal_token", config)
+        self.assertTrue(messages[0]["session"]["personal"])
+        s.authorize(dict(host=GITEA, session=messages[0]["session"]), self.fail)
+        self.assertEqual(request.call_count, 2)
+        for call in request.call_args_list:
+            req = call.args[0]
+            self.assertEqual(req.full_url, s.api_root(GITEA)+"user")
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(req.headers["Authorization"], "token fake-token")
+
+    @patch("service.request", side_effect=PermissionError("auth"))
+    def test_rejected_token_is_not_saved(self, request):
+        with self.assertRaisesRegex(RuntimeError, "token"):
+            s.authorize(dict(host=GITEA, login=True, personal_token="rejected"), self.fail)
+
+    @patch("service.request")
+    def test_bad_token_input(self, request):
+        for token in ["", "   ", "token with spaces", "invalid\r\nheader"]:
+            with self.assertRaisesRegex(RuntimeError, "token"):
+                s.authorize(dict(host=GITEA, login=True, personal_token=token), self.fail)
+        request.assert_not_called()
+
+    @patch("service.request")
+    def test_unconfigured_browser_login(self, request):
+        for host in (GITEA, s.GITHUB):
+            with self.assertRaisesRegex(RuntimeError, "client"):
+                s.authorize(dict(host=host, login=True, client_id=""), self.fail)
+        request.assert_not_called()
+
+    @patch("service.request")
+    def test_no_cross_host(self, request):
+        with self.assertRaises(RuntimeError):
+            s.authorize(dict(login=True, personal_token="mock", host=s.GITHUB), self.fail)
+        request.assert_not_called()
+
+    @patch("service.request")
+    def test_gitea_pkce(self, request):
+        request.side_effect = [({"access_token":"oauth", "refresh_token":"refresh", "expires_in":3600}, {}), (USER, {})]
+        params = {}
+        threads = []
+        def send(message):
+            if "url" in message:
+                params.update(parse_qs(urlsplit(message["url"]).query))
+                url = params["redirect_uri"][0] + "?code=mock&state=" + params["state"][0]
+                def callback():
+                    with urlopen(url, timeout=5) as r:
+                        r.read()
+                t = threading.Thread(target=callback)
+                threads.append(t)
+                t.start()
+        s.authorize(dict(host=GITEA, login=True, client_id="app"), send)
+        threads[0].join()
+        form = request.call_args_list[0].kwargs["form"]
+        digest = hashlib.sha256(form["code_verifier"].encode()).digest()
+        self.assertEqual(params["code_challenge"], [base64.urlsafe_b64encode(digest).decode().rstrip("=")])
+        self.assertEqual(form["code"], "mock")
+
+    @patch("service.time.sleep")
+    @patch("service.request")
+    def test_github(self, request, sleep):
+        request.side_effect = [({"device_code":"internal", "user_code":"public","expires_in":900}, {}),
+                               ({"error":"authorization_pending"}, {}), ({"access_token":"mock"}, {}), (USER, {})]
+        messages = []
+        s.authorize(dict(host=s.GITHUB, login=True, client_id="app"), messages.append)
+        self.assertEqual(messages[0]["code"], "public")
+        self.assertNotIn("internal", str(messages))
+        self.assertNotIn("repo", request.call_args_list[0].kwargs["form"]["scope"])
+
+    def test_github_events(self):
+        date = "2026-01-01T12:00:00Z"
+        issue = dict(html_url="https://github.com/o/r/pull/1", number=1, title="PR",
+                     repository_url="https://api.github.com/repos/o/r", state="open",
+                     created_at=date, updated_at=date, user={"login":"bob"})
+        def get(path, **params):
+            if path.endswith("/pulls/1"):
+                return dict(requested_reviewers=[USER], state="open")
+            if path.endswith("/timeline"):
+                return [dict(event="review_requested", requested_reviewer=USER, id=1, created_at=date)]
+            if path.endswith("/pulls/1/comments"):
+                return [dict(body="@alice check", id=2, created_at=date)]
+            return []
+        r = github_feed.inspect(get, feed, issue, "alice", {}, None)
+        self.assertTrue(r["roster"]["personal"])
+        self.assertEqual([e["kind"] for e in r["events"]], ["个人邀请", "评论提及"])
