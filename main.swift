@@ -32,7 +32,52 @@ struct Event: Decodable, Identifiable {
         guard let u = URL(string: url), forge.accepts(u) else { return nil }
         return u
     }
-    var style: (String, Color) {
+    // Preserve individual request IDs so existing seen/done history survives grouping.
+    enum CodingKeys: String, CodingKey {
+        case id, kind, title, repo, actor, author, target, url, state, number, time, excerpt, answered
+    }
+    struct Invitation {
+        let id, kind, actor, target: String
+    }
+    var invitations: [Invitation] = []
+    var requestIDs: Set<String> {
+        invitations.isEmpty ? [id] : Set(invitations.map(\.id))
+    }
+    var kinds: [String] {
+        guard !invitations.isEmpty else { return [kind] }
+        return ["个人邀请", "团队邀请", "重新评审"].filter { value in
+            invitations.contains { $0.kind == value }
+        }
+    }
+    var kindLabel: String { kinds.map(eventName).joined(separator: " · ") }
+    var relation: String {
+        let sources = invitations.isEmpty ? [Invitation(id: id, kind: kind, actor: actor, target: target)] : invitations
+        return sources.map { item in
+            let sender = item.actor.isEmpty ? author : item.actor
+            return item.target.isEmpty ? sender : sender + " → " + item.target
+        }.joined(separator: " · ")
+    }
+
+    static func grouped(_ items: [Event]) -> [Event] {
+        var result = items.filter { $0.kind == "评论提及" }
+        let requests = items.filter { $0.kind != "评论提及" }
+        for group in Dictionary(grouping: requests, by: \.prKey).values {
+            // A submitted review answers older invitations, never a subsequent request.
+            let pending = group.filter { !$0.answered }
+            let current = pending.isEmpty ? group : pending
+            guard var row = current.max(by: { ($0.time, $0.id) < ($1.time, $1.id) }) else { continue }
+            if current.count > 1 {
+                row.invitations = current.sorted {
+                    ($0.kind != "个人邀请" ? 1 : 0, $0.target, $0.id) <
+                    ($1.kind != "个人邀请" ? 1 : 0, $1.target, $1.id)
+                }.map { Invitation(id: $0.id, kind: $0.kind, actor: $0.actor, target: $0.target) }
+            }
+            result.append(row)
+        }
+        return result.sorted { ($0.time, $0.id) > ($1.time, $1.id) }
+    }
+
+    static func style(_ kind: String) -> (String, Color) {
         switch kind {
         case "个人邀请": return ("person.fill", .blue)
         case "团队邀请": return ("person.2.fill", .purple)
@@ -65,16 +110,16 @@ struct PendingNotice: Equatable {
 
     init(account: String, event: Event) {
         eventID = event.id
-        let digest = SHA256.hash(data: Data((account + "\0" + event.id).utf8))
+        let noticeKey = event.kind == "评论提及" ? event.id : "review:" + event.prKey
+        let digest = SHA256.hash(data: Data((account + "\0" + noticeKey).utf8))
         id = "pending." + Data(digest).base64EncodedString()
-        title = "\(eventName(event.kind)) · \(event.repo) #\(event.number)"
+        title = "\(event.kindLabel) · \(event.repo) #\(event.number)"
         subtitle = event.title
         let date = Date(timeIntervalSince1970: Double(event.time))
-        let actor = event.actor.isEmpty ? event.author : event.actor
-        let relation = event.target.isEmpty ? actor : actor + " → " + event.target
+        let relation = event.relation
         var lines = [relation + " · " + event.forge.name + " · " + date.formatted(date: .abbreviated, time: .shortened)]
         if let excerpt = event.excerpt, !excerpt.isEmpty { lines.append(excerpt) }
-        if actor != event.author { lines.append(tr("Author") + " " + event.author) }
+        if !event.actor.isEmpty && event.actor != event.author { lines.append(tr("Author") + " " + event.author) }
         if event.state == "closed" { lines.append(tr("Closed")) }
         body = lines.joined(separator: "\n")
         url = event.url
@@ -269,12 +314,12 @@ final class Inbox: ObservableObject {
         }
     }
     var pending: Int { countPending(nil) }
-    func handled(_ e: Event) -> Bool { e.answered || done.contains(e.id) }
+    func handled(_ e: Event) -> Bool { e.answered || e.requestIDs.isSubset(of: done) }
     func toggle(_ e: Event) {
         guard let snapshot = snapshots[e.forge], !e.answered else { return }
         let key = "done." + snapshot.account
         var local = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
-        if local.contains(e.id) { local.remove(e.id) } else { local.insert(e.id) }
+        if e.requestIDs.isSubset(of: local) { local.subtract(e.requestIDs) } else { local.formUnion(e.requestIDs) }
         UserDefaults.standard.set(Array(local), forKey: key)
         combine()
     }
@@ -449,7 +494,7 @@ final class Inbox: ObservableObject {
             return item
         }
         snapshots[f] = Snapshot(account: value.account, login: value.login, error: value.error,
-                                updated: value.updated, items: normalized, roster: value.roster)
+                                updated: value.updated, items: Event.grouped(normalized), roster: value.roster)
         if let failed = value.failedCount, failed > 0 {
             problems[f] = String(format: tr("PRs that failed to load: %ld. Retrying automatically."), failed)
         } else {
@@ -463,7 +508,9 @@ final class Inbox: ObservableObject {
         let newest = normalized.filter {
             !$0.answered && !handled.contains($0.id) && !seen.contains($0.id)
         }.max { $0.time < $1.time }
-        let announceID = value.updated > 0 && previous != nil ? newest?.id : nil
+        let announceID = value.updated > 0 && previous != nil ? newest.flatMap { fresh in
+            snapshots[f]?.items.first { $0.requestIDs.contains(fresh.id) }?.id
+        } : nil
         if announceID != nil { showCurrent += 1 }
         if value.updated > 0 { defaults.set(normalized.map(\.id), forKey: key) }
         combine(announceID: announceID)
@@ -557,14 +604,24 @@ struct Card: View {
     let e: Event
     @State private var hovered = false
     var done: Bool { inbox.handled(e) }
+    private func badges(compact: Bool) -> some View {
+        HStack(spacing: 3) {
+            ForEach(e.kinds, id: \.self) { kind in
+                let style = Event.style(kind)
+                HStack(spacing: 4) {
+                    Image(systemName: style.0)
+                    if !compact { Text(eventName(kind)) }
+                }.lineLimit(1).fixedSize().foregroundStyle(style.1)
+                    .padding(.horizontal, compact ? 4 : 8).padding(.vertical, 4)
+                    .background(style.1.opacity(0.1), in: Capsule())
+            }
+        }.fixedSize().help(e.kindLabel + " · " + e.relation).accessibilityLabel(e.kindLabel)
+    }
     private var badge: some View {
-        HStack(spacing: 5) {
-            Image(systemName: e.style.0)
-            if !inbox.iconsOnly { Text(eventName(e.kind)) }
-        }.lineLimit(1).fixedSize().foregroundStyle(e.style.1)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(e.style.1.opacity(0.1), in: Capsule())
-            .help(eventName(e.kind)).accessibilityLabel(eventName(e.kind))
+        ViewThatFits(in: .horizontal) {
+            if !inbox.iconsOnly && !(inbox.slim && e.kinds.count > 1) { badges(compact: false) }
+            badges(compact: true)
+        }
     }
     private var timestamp: some View {
         let date = Date(timeIntervalSince1970: Double(e.time))
@@ -623,7 +680,7 @@ struct Card: View {
     }
     var footer: some View {
         let author = inbox.slim ? "@" + e.author : tr("Author") + " " + e.author
-        let relation = e.actor.isEmpty ? "" : "\(e.actor) → \(e.target)"
+        let relation = e.relation
         let byline = author + (relation.isEmpty ? "" : "  ·  " + relation)
         return Group {
             if inbox.iconsOnly {
@@ -652,11 +709,8 @@ struct Card: View {
                     action
                 }
                 if !relation.isEmpty {
-                    HStack(spacing: 4) {
-                        Text(verbatim: e.actor).truncationMode(.middle)
-                        Image(systemName: "arrow.right").font(.caption2)
-                        Text(verbatim: e.target).truncationMode(.middle)
-                    }.lineLimit(1).foregroundStyle(.secondary).help(relation)
+                    Text(verbatim: relation).lineLimit(e.invitations.isEmpty ? 1 : 2).truncationMode(.middle)
+                        .foregroundStyle(.secondary).help(relation)
                 }
             }
         }.font(.callout)
@@ -828,7 +882,7 @@ struct Panel: View {
     @State private var kind = "全部类型"
     var filtered: [Event] {
         inbox.visibleItems.filter { e in
-            (kind == "全部类型" || kind == e.kind) && (tab == 2 || inbox.handled(e) == (tab == 1))
+            (kind == "全部类型" || e.kinds.contains(kind)) && (tab == 2 || inbox.handled(e) == (tab == 1))
         }
     }
     func platformButton(_ source: Forge?) -> some View {
@@ -1050,7 +1104,7 @@ struct Panel: View {
 }
 
 final class ResizeHandle: NSView {
-    static let defaultWidth: CGFloat = 490
+    static let defaultWidth: CGFloat = 245
     var resize: (CGFloat) -> Void = { _ in }
     static let minimumWidth: CGFloat = 160
     static let formWidth: CGFloat = 240

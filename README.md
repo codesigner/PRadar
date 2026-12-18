@@ -24,7 +24,7 @@ You approved a PR yesterday. Today a teammate pushes a fix, tags you in a commen
 | **Events → Pending** | Direct requests, team requests, repeat requests and @mentions, newest first | Click a title to open the PR or jump to the comment. |
 | **Review list** | Other open PRs that still list you or your team as reviewers, most recently updated first | Check these when you have time. Previously reviewed PRs show **Reviewed**. |
 
-Only pending events count toward the badge. Two events on one PR count as two. Once the last event is handled, the PR can return to the review list if you are still a reviewer.
+Only pending events count toward the badge. Direct and team requests for the same PR share one card and one notification. Each @mention remains separate. A new invitation reopens a locally completed review. Once the last event is handled, the PR can return to the review list if you are still a reviewer.
 
 <details>
 <summary>What clears a request or mention?</summary>
@@ -50,7 +50,7 @@ Click the **bell** to enable notifications. If PRadar needs permission when you 
 
 ### Use a signed-in CLI account
 
-On first launch, select a detected **gh** (GitHub.com) or **gt** (Gitea) account, or choose **Not Now**. You can connect both services. Later, open **Accounts** and choose **Sign in with gh** or **Sign in with gt**. If no account appears, run `gh auth login` or `gt auth login` in Terminal and try again.
+On first launch, select a detected **gh** (GitHub.com) or **gt** (Gitea) account, or choose **Not Now**. You can connect both services. Later, open **Accounts** and select **gh** under GitHub or **gt** under Gitea. If no account appears, run `gh auth login` or `gt auth login` in Terminal and try again.
 
 PRadar runs read-only API requests through the CLI with its existing access, including any accessible private repositories. It saves the server and account identity without importing the CLI token. Keep the tool installed and signed in. **Sign out** disconnects PRadar only. To switch identities, disconnect and select the new account.
 
@@ -74,7 +74,7 @@ Enter a trusted hostname such as `git.example.org`, optionally with a port. PRad
 
 ![The same pending event in a 368 pt sidebar, a 160 pt list and a 46 pt icon strip.](./docs/images/widths-en.png)
 
-- **Resize** by dragging the right edge. The list goes down to 160 pt. Double-click the edge to reset it.
+- **Resize** by dragging the right edge. The list goes down to 160 pt. Double-click the edge to restore the default width of 245 pt.
 - **Keep just the icons.** Drag farther left and release at the compact-mode prompt. Hover over the strip to peek without moving other windows. Move away to collapse it. The bottom button restores the previous width.
 - **No trackpad?** Click the menu bar owl or the handle on the left edge of the screen. Press Esc or click outside to hide an unpinned sidebar. Choose **Quit** to stop syncing.
 - **Start at login** by adding PRadar to Login Items in System Settings.

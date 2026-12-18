@@ -292,6 +292,39 @@ extension Delegate {
         precondition(model.visibleItems.count == 2 && model.visibleRoster.isEmpty)
         model.platform = nil
         precondition(model.visibleItems.count == 3 && model.visibleRoster.count == 1)
+        func invite(_ id: String, _ target: String, _ time: Int, answered: Bool = false) -> Event {
+            Event(id: id, kind: target == "alice" ? "个人邀请" : "团队邀请", title: pr.title,
+                  repo: pr.repo, actor: "sam", author: pr.author, target: target, url: pr.url, state: "open",
+                  number: 1, time: time, excerpt: nil, answered: answered)
+        }
+        let team = invite("team", "Alpha", 10), direct = invite("direct", "alice", 20)
+        load([team])
+        let teamNotice = model.pendingNotices(for: .gitea)[0]
+        model.toggle(team)
+        load([direct, team, invite("team2", "Beta", 15), first, second])
+        let merged = model.items.first { $0.id == direct.id }!
+        precondition(merged.kinds == ["个人邀请", "团队邀请"] && merged.time == 20)
+        precondition(merged.invitations.map(\.target) == ["alice", "Alpha", "Beta"])
+        precondition(model.countPending(.gitea) == 2 && model.visibleItems.count == 4)
+        let mergedNotices = model.pendingNotices(for: .gitea)
+        precondition(mergedNotices.count == 2 && mergedNotices.first?.id == teamNotice.id)
+        precondition(mergedNotices.first?.body.contains("Alpha") == true)
+        model.toggle(merged)
+        load([team, direct])
+        precondition(model.pending == 0 && model.pendingNotices(for: .gitea).isEmpty)
+        model.toggle(model.items.first { $0.id == direct.id }!)
+        precondition(model.pending == 1)
+        load([invite("old", "Alpha", 10, answered: true), invite("new", "alice", 30)])
+        precondition(model.pending == 1 && model.pendingNotices(for: .gitea).count == 1)
+        precondition(model.pendingNotices(for: .gitea)[0].eventID == "new")
+        let ghTeam = Event(id: "gh-team", kind: "团队邀请", title: gh.title, repo: gh.repo, actor: "sam",
+                           author: gh.author, target: "Core", url: gh.url, state: "open", number: 1,
+                           time: 40, excerpt: nil, answered: false)
+        model.apply(Snapshot(account: gitHubAccount, login: "me", error: "", updated: 0,
+                             items: [gitEvent, ghTeam], roster: [gh]))
+        precondition(model.pending == 2 && model.pendingNotices(for: .github).count == 1)
+        precondition(model.pendingNotices(for: .github)[0].id != teamNotice.id)
+        print("Merged requests, independent mentions, per-account notices and reopening passed")
         UserDefaults.standard.removeObject(forKey: "done." + gitHubAccount)
         UserDefaults.standard.removeObject(forKey: "done." + account)
         print("Queue priority, multiple events, handling and restoration passed")
@@ -303,7 +336,15 @@ extension Delegate {
             _ = swipe.sample(pair(start), time: 0)
             if let action = swipe.sample(pair(end), time: 0.2) { handle(action) }
         }
-        if ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] == nil {
+        if ProcessInfo.processInfo.environment["CLI_PREVIEW"] != nil {
+            inbox.suggested = [.github, .gitea]
+            inbox.cliOptions = [.github: [CLIAccount(host: "github.com", username: "alice")],
+                                .gitea: [CLIAccount(host: "git.example.org", username: "alice")]]
+        } else if ProcessInfo.processInfo.environment["MERGE_PREVIEW"] != nil {
+            inbox.apply(Snapshot(account: account, login: "alice", error: "", updated: 0,
+                                 items: [first, invite("direct", "alice", first.time + 60),
+                                         invite("team", "Alpha", first.time - 30)], roster: [pr]))
+        } else if ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] == nil {
             inbox.apply(Snapshot(account: account, login: "example", error: "", updated: 0, items: [first,second], roster: [pr]))
             precondition(!inbox.multiplePlatforms)
             inbox.apply(gitSnapshot)
@@ -329,6 +370,8 @@ extension Delegate {
             inbox.managing = false
         }
         precondition(!expanded && grip.isVisible)
+        UserDefaults.standard.removeObject(forKey: "drawerWidth")
+        precondition(preferredWidth == 245)
         stroke(0.35, 0.65)
         precondition(!expanded && !window.isVisible)
         stroke(0.02, 0.25)
@@ -337,6 +380,7 @@ extension Delegate {
                   let screen = self.window.screen,
                   abs(self.window.frame.minX - screen.visibleFrame.minX - 4) < 1,
                   self.surface.frame.minX == 0 else { print("Open failed"); exit(1) }
+            precondition(self.window.frame.width == ResizeHandle.defaultWidth)
             print("Left drawer visible", self.window.frame)
             if ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] != nil {
                 self.testPasswordTabOrder()
@@ -419,16 +463,16 @@ extension Delegate {
             self.show()
             precondition(self.window.frame.width == 640 && handle.frame.maxX == 640)
             handle.mouseDown(with: event(.leftMouseDown, 634, clicks: 2))
-            precondition(self.window.frame.width == 490 && self.preferredWidth == 490)
+            precondition(self.window.frame.width == ResizeHandle.defaultWidth && self.preferredWidth == ResizeHandle.defaultWidth)
             print("Width drag, persistence, left alignment and double-click reset passed")
-            handle.mouseDown(with: event(.leftMouseDown, 484))
+            handle.mouseDown(with: event(.leftMouseDown, ResizeHandle.defaultWidth - 6))
             handle.mouseDragged(with: event(.leftMouseDragged, self.inbox.minimumWidth - ResizeHandle.collapseDistance - 7))
             precondition(self.inbox.willMinimize)
             handle.mouseUp(with: event(.leftMouseUp, self.inbox.minimumWidth - ResizeHandle.collapseDistance - 7))
             precondition(self.inbox.mini && Inbox().mini && self.rail.isVisible && !self.window.isVisible)
             let railFrame = self.rail.frame
             precondition(railFrame.minX == origin && railFrame.width == 46 && railFrame.maxY == screen.visibleFrame.maxY - 8)
-            precondition(self.preferredWidth == 490 && !self.grip.isVisible)
+            precondition(self.preferredWidth == ResizeHandle.defaultWidth && !self.grip.isVisible)
             if let dir = ProcessInfo.processInfo.environment["PREVIEW_DIR"], let view = self.rail.contentView {
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -438,7 +482,7 @@ extension Delegate {
             }
             self.evaluateHover(at: CGPoint(x: railFrame.midX, y: railFrame.midY))
             precondition(self.expanded && self.window.frame.minX == railFrame.maxX + 4)
-            precondition(self.window.frame.width == 490 && self.reservedFrame == railFrame)
+            precondition(self.window.frame.width == ResizeHandle.defaultWidth && self.reservedFrame == railFrame)
             self.evaluateHover(at: CGPoint(x: self.window.frame.midX, y: self.window.frame.midY))
             precondition(self.expanded)
             self.selectRail(.accounts)
@@ -449,7 +493,7 @@ extension Delegate {
             precondition(!self.expanded && self.rail.isVisible)
             self.selectRail(.expand)
             precondition(!self.inbox.mini && !Inbox().mini && self.expanded && !self.rail.isVisible)
-            precondition(self.window.frame.minX == origin && self.window.frame.width == 490)
+            precondition(self.window.frame.minX == origin && self.window.frame.width == ResizeHandle.defaultWidth)
             print("Compact mode, hover, queue shortcuts and previous width passed")
             stroke(0.5, 0.25)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {

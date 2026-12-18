@@ -569,29 +569,43 @@ struct AccountView: View {
     @State private var includePrivate = false
 
     @State private var showPasswordIssue = false
-    #if DRAWER_TEST
-    @State private var usePassword = ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] != nil
-    #else
-    @State private var usePassword = false
-    #endif
+    private enum Method { case browser, password, cli }
+    @State private var methods: [Forge:Method] = [:]
+    private func method(_ forge: Forge) -> Method {
+        #if DRAWER_TEST
+        if forge == .gitea && methods[forge] == nil && ProcessInfo.processInfo.environment["LOGIN_PREVIEW"] != nil {
+            return .password
+        }
+        #endif
+        if let selected = methods[forge] { return selected }
+        return inbox.suggested.contains(forge) ? .cli : .browser
+    }
+    private var usePassword: Bool { method(.gitea) == .password }
     @State private var username = ""
     @State private var password = ""
     @State private var otp = ""
     @State private var token = ""
     @State private var advanced = false
-    private var loginMethod: some View {
-        Picker(tr("Sign-in method"), selection: $usePassword) {
-            Text(tr("Browser")).tag(false)
-            Text(tr("Password sign-in")).tag(true)
+    private func select(_ method: Method, for forge: Forge) {
+        methods[forge] = method
+        inbox.suggested.remove(forge)
+        inbox.problems[forge] = nil
+        if forge == .gitea {
+            showPasswordIssue = false
+            password = ""; otp = ""; token = ""
+            advanced = false
+        }
+        if method == .cli { inbox.discoverCLI(forge) }
+    }
+    private func loginMethod(_ forge: Forge) -> some View {
+        Picker(tr("Sign-in method"), selection: Binding(
+            get: { method(forge) }, set: { select($0, for: forge) }
+        )) {
+            Text(tr("Browser")).tag(Method.browser)
+            if forge == .gitea { Text(tr("Password")).tag(Method.password) }
+            Text(verbatim: forge.tool).tag(Method.cli)
         }.pickerStyle(.segmented).labelsHidden().controlSize(inbox.slim ? .small : .regular)
-            .onChange(of: usePassword) { _ in
-                showPasswordIssue = false
-                password = ""
-                otp = ""
-                token = ""
-                advanced = false
-                inbox.problems[.gitea] = nil
-            }
+            .disabled(inbox.authorizing != nil)
     }
     private var credentials: GiteaCredentials {
         let server = editingServer ? Forge.server(serverInput) ?? "" : Forge.gitea.host
@@ -645,8 +659,10 @@ struct AccountView: View {
             Text(tr("Gitea server (HTTPS)"))
             TextField("git.example.org", text: $serverInput).textFieldStyle(.roundedBorder)
                 .onSubmit { if !usePassword { selectServer(browser: true) } }
-                .onChange(of: serverInput) { _ in password = ""; otp = "" }
-            loginMethod
+                .onChange(of: serverInput) { _ in
+                    if methods[.gitea] == nil { methods[.gitea] = .browser }
+                    password = ""; otp = ""
+                }
             if usePassword {
                 passwordForm
                 if !Forge.gitea.host.isEmpty {
@@ -704,7 +720,7 @@ struct AccountView: View {
                     }.buttonStyle(.borderedProminent)
                 }
                 Button(tr("Not Now")) {
-                    inbox.suggested.remove(forge)
+                    select(.browser, for: forge)
                     inbox.cliOptions[forge] = nil
                     if inbox.suggested.isEmpty && !inbox.cliLinked.isEmpty { inbox.managing = false }
                 }.controlSize(.small)
@@ -728,7 +744,6 @@ struct AccountView: View {
 
     private var giteaLogin: some View {
         VStack(alignment: .leading, spacing: 10) {
-            loginMethod
             if usePassword {
                 passwordForm
             } else {
@@ -751,9 +766,6 @@ struct AccountView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(tr("Connect your accounts")).font(.title2.bold())
                 Text(tr("Connect either service or both.")).foregroundStyle(.secondary)
-                ForEach(Forge.allCases) { forge in
-                    if inbox.suggested.contains(forge) { cliChoices(forge) }
-                }
                 Toggle(tr("Protect tokens with macOS Keychain"), isOn: Binding(
                     get: { inbox.protection }, set: { inbox.switchProtection($0) }
                 )).toggleStyle(.switch).disabled(inbox.busy)
@@ -769,8 +781,8 @@ struct AccountView: View {
                             ForgeIcon(forge: forge, size: 20)
                             Text(forge.name).font(.headline)
                             Spacer()
-                            if !inbox.slim { Text(forge.host).foregroundStyle(.secondary).lineLimit(1).help(forge.host) }
-                            if forge == .gitea && !forge.linked && !editingServer && inbox.workers[forge] == nil {
+                            if !inbox.slim && (forge.linked || method(forge) != .cli) { Text(forge.host).foregroundStyle(.secondary).lineLimit(1).help(forge.host) }
+                            if forge == .gitea && !forge.linked && !editingServer && method(forge) != .cli && inbox.workers[forge] == nil {
                                 Button(tr("Change server")) {
                                     serverInput = forge.host
                                     token = ""
@@ -778,7 +790,7 @@ struct AccountView: View {
                                 }.controlSize(.small)
                             }
                         }
-                        if inbox.slim && !forge.host.isEmpty {
+                        if inbox.slim && !forge.host.isEmpty && (forge.linked || method(forge) != .cli) {
                             Text(forge.host).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(forge.host)
                         }
                         if let username = inbox.names[forge] {
@@ -798,8 +810,7 @@ struct AccountView: View {
                                 }
                             }
                         }
-                        if !inbox.suggested.contains(forge) { cliChoices(forge) }
-                        cliButton(forge)
+                        if !forge.linked && inbox.authorizing != forge { loginMethod(forge) }
                         if inbox.authorizing == forge {
                             if forge == .gitea && inbox.waitingForCode {
                                 Text(tr("Email verified. Wait for your authenticator to show a new code, then enter it within two minutes."))
@@ -818,6 +829,13 @@ struct AccountView: View {
                                     Spacer()
                                     Button(tr("Cancel")) { inbox.cancel(forge) }
                                 }
+                            }
+                        } else if !forge.linked && method(forge) == .cli {
+                            if inbox.scanning.contains(forge) {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                cliChoices(forge)
+                                cliButton(forge)
                             }
                         } else if forge == .gitea && !forge.linked && editingServer {
                             serverForm
@@ -841,7 +859,11 @@ struct AccountView: View {
                                     }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
                                 }
                                 if forge.linked {
-                                    Button(tr("Sign out")) { inbox.disconnect(forge) }
+                                    Button(tr("Sign out")) {
+                                        inbox.disconnect(forge)
+                                        methods[forge] = nil
+                                        inbox.cliOptions[forge] = nil
+                                    }
                                 }
                             }
                         }
