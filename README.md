@@ -7,7 +7,7 @@
 
 **See which pull requests need your attention without leaving your editor.** PRadar brings GitHub and self-hosted Gitea into one Mac sidebar. The menu bar count tells you how many requests and mentions are waiting, even when the sidebar is closed.
 
-<p align="center"><a href="#get-started">Get started</a> · <a href="#pin-pradar-to-the-left">Pin to the left</a> · <a href="#what-needs-my-review">How reviews work</a> · <a href="#sidebar-controls">Sidebar controls</a> · <a href="#build-and-test">Build and test</a></p>
+<p align="center"><a href="#swipe-to-open-and-close">Two-finger swipe</a> · <a href="#pin-pradar-to-the-left">Pin to the left</a> · <a href="#get-started">Get started</a> · <a href="#what-needs-my-review">How reviews work</a> · <a href="#sidebar-controls">Sidebar controls</a> · <a href="#build-and-test">Build and test</a></p>
 
 ## Swipe to open and close
 
