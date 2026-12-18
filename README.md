@@ -7,13 +7,21 @@
 
 **See which pull requests need your attention without leaving your editor.** PRadar brings GitHub and self-hosted Gitea into one Mac sidebar. The menu bar count tells you how many requests and mentions are waiting, even when the sidebar is closed.
 
-<p align="center"><a href="#get-started">Get started</a> · <a href="#what-needs-my-review">How reviews work</a> · <a href="#sidebar-controls">Sidebar controls</a> · <a href="#build-and-test">Build and test</a></p>
+<p align="center"><a href="#get-started">Get started</a> · <a href="#pin-pradar-to-the-left">Pin to the left</a> · <a href="#what-needs-my-review">How reviews work</a> · <a href="#sidebar-controls">Sidebar controls</a> · <a href="#build-and-test">Build and test</a></p>
 
-![Two fingers swipe right from the left edge to open PRadar. Pinning moves the editor aside. Unpin and swipe left to close.](./docs/images/workflow-en.gif)
+## Swipe to open and close
 
-| Open → | Pin | ← Close |
-| --- | --- | --- |
-| Swipe right with two fingers **from the left edge** of the trackpad. | Click the pin. With Accessibility access, PRadar moves and narrows other windows to make room. | Click the pin again to unpin, then swipe left with two fingers. |
+Swipe right with two fingers **from the left edge of the trackpad** to open PRadar. Swipe left with two fingers to hide it when unpinned.
+
+![Two fingers start at the left edge of the trackpad and swipe right to open PRadar, then swipe left to close it.](./docs/images/workflow-en.gif)
+
+## Pin PRadar to the left
+
+Click the **pin** at the top of the sidebar. It turns blue, and PRadar stays visible while you work. Click it again to unpin.
+
+With **Accessibility** access, PRadar moves and resizes other windows to make room. Without it, the sidebar stays on top of them.
+
+![The pointer clicks the pin. PRadar stays on the left as the editor moves right. Clicking the pin again restores the editor’s position.](./docs/images/pin-en.gif)
 
 ## What needs my review?
 
