@@ -5,6 +5,7 @@ import Security
 enum Forge: String, CaseIterable, Identifiable {
     case gitea, github
     var id: String { rawValue }
+    var tool: String { self == .github ? "gh" : "gt" }
     var name: String { self == .github ? "GitHub" : "Gitea" }
 
     static func server(_ input: String) -> String? {
@@ -394,6 +395,7 @@ final class Worker {
     private let input = Pipe()
     let forge: Forge
     let id = UUID()
+    var cliUser: String?
     var suppliedClientID: String?
     var credentials: GiteaCredentials?
     var personalToken: String?
@@ -410,6 +412,7 @@ final class Worker {
     func run(login: Bool, includePrivate: Bool, session: SessionCache.Session?, result: @escaping ([String:Any]) -> Void) throws {
         var config: [String:Any] = ["host": forge.host, "client_id": suppliedClientID ?? forge.clientID,
                                     "login": login, "private": includePrivate]
+        if let cliUser { config["cli_user"] = cliUser }
         if let credentials {
             self.credentials = nil
             guard login, forge == .gitea, credentials.valid, credentials.host == config["host"] as? String else {
@@ -422,6 +425,23 @@ final class Worker {
             guard let session, session["host"] as? String == forge.host else { throw LoginError.keychain }
             config["session"] = session
         }
+        try execute(config, result: result)
+    }
+
+    func discover() -> [CLIAccount] {
+        var accounts: [CLIAccount] = []
+        try? execute(["discover": forge.tool]) { message in
+            for row in message["accounts"] as? [[String:String]] ?? [] {
+                guard let host = row["host"], let username = row["username"], !username.isEmpty,
+                      self.forge == .github ? host == "github.com" : Forge.server(host) == host else { continue }
+                accounts.append(CLIAccount(host: host, username: username))
+            }
+        }
+        return accounts
+    }
+
+    private func execute(_ inputConfig: [String:Any], result: ([String:Any]) -> Void) throws {
+        var config = inputConfig
         let output = Pipe()
         guard let resources = Bundle.main.resourceURL else { throw LoginError.invalid }
         let python = resources.appendingPathComponent("Runtime/bin/python3.13")
@@ -536,6 +556,10 @@ struct LoginFields: NSViewRepresentable {
             if field.stringValue != value { field.stringValue = value }
         }
     }
+}
+
+struct CLIAccount: Hashable {
+    let host, username: String
 }
 
 struct AccountView: View {
@@ -662,6 +686,46 @@ struct AccountView: View {
         token = ""
         inbox.connect(.gitea, false, personalToken: value)
     }
+    @ViewBuilder private func cliChoices(_ forge: Forge) -> some View {
+        if let accounts = inbox.cliOptions[forge], !accounts.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(String(format: tr("Use an account signed in with %@?"), forge.tool)).bold()
+                ForEach(accounts, id: \.self) { account in
+                    Button {
+                        if forge == .gitea {
+                            serverInput = account.host
+                            editingServer = false
+                            password = ""; otp = ""; token = ""
+                        }
+                        inbox.connectCLI(forge, account)
+                    } label: {
+                        Label("@" + account.username + " · " + account.host, systemImage: "terminal")
+                            .lineLimit(2).truncationMode(.middle)
+                    }.buttonStyle(.borderedProminent)
+                }
+                Button(tr("Not Now")) {
+                    inbox.suggested.remove(forge)
+                    inbox.cliOptions[forge] = nil
+                    if inbox.suggested.isEmpty && !inbox.cliLinked.isEmpty { inbox.managing = false }
+                }.controlSize(.small)
+            }.disabled(inbox.authorizing != nil || inbox.locked)
+        }
+    }
+
+    @ViewBuilder private func cliButton(_ forge: Forge) -> some View {
+        if !forge.linked && inbox.authorizing != forge && inbox.cliOptions[forge]?.isEmpty != false {
+            Button {
+                inbox.discoverCLI(forge)
+            } label: {
+                Label(String(format: tr("Sign in with %@"), forge.tool), systemImage: "terminal")
+            }.disabled(inbox.authorizing != nil || inbox.scanning.contains(forge))
+            if inbox.cliOptions[forge]?.isEmpty == true {
+                Text(String(format: tr("No account found. Run %@ in Terminal, then try again."), forge.tool + " auth login"))
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+    }
+
     private var giteaLogin: some View {
         VStack(alignment: .leading, spacing: 10) {
             loginMethod
@@ -687,6 +751,9 @@ struct AccountView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(tr("Connect your accounts")).font(.title2.bold())
                 Text(tr("Connect either service or both.")).foregroundStyle(.secondary)
+                ForEach(Forge.allCases) { forge in
+                    if inbox.suggested.contains(forge) { cliChoices(forge) }
+                }
                 Toggle(tr("Protect tokens with macOS Keychain"), isOn: Binding(
                     get: { inbox.protection }, set: { inbox.switchProtection($0) }
                 )).toggleStyle(.switch).disabled(inbox.busy)
@@ -731,6 +798,8 @@ struct AccountView: View {
                                 }
                             }
                         }
+                        if !inbox.suggested.contains(forge) { cliChoices(forge) }
+                        cliButton(forge)
                         if inbox.authorizing == forge {
                             if forge == .gitea && inbox.waitingForCode {
                                 Text(tr("Email verified. Wait for your authenticator to show a new code, then enter it within two minutes."))
@@ -761,8 +830,12 @@ struct AccountView: View {
                                 Toggle(tr("Include private repositories (repo scope)"), isOn: $includePrivate)
                                 if includePrivate { Text(tr("GitHub grants write access with repo. This app only reads PR data.")).font(.caption) }
                             }
+                            if inbox.cliLinked.contains(forge) {
+                                Text(String(format: tr("Connected via %@. Signing out here keeps Terminal signed in."), forge.tool))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             HStack {
-                                if !forge.linked || (forge == .github && inbox.problems[forge] != nil) {
+                                if !forge.linked || (forge == .github && inbox.problems[forge] != nil && !inbox.cliLinked.contains(forge)) {
                                     Button(tr("Sign in with GitHub")) {
                                         inbox.connect(forge, includePrivate)
                                     }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)

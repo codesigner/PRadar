@@ -113,6 +113,30 @@ final class Inbox: ObservableObject {
     @Published var storageMessage: String?
     @Published var locked = false
 
+    @Published var cliOptions: [Forge:[CLIAccount]] = [:]
+    @Published var suggested = Set<Forge>()
+    @Published var scanning = Set<Forge>()
+    @Published var cliLinked = Set<Forge>()
+
+    func discoverCLI(_ forge: Forge, automatic: Bool = false) {
+        guard !forge.linked, scanning.insert(forge).inserted else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let accounts = Worker(forge).discover()
+            DispatchQueue.main.async {
+                self.scanning.remove(forge)
+                guard !forge.linked, self.authorizing != forge else { return }
+                if automatic && !accounts.isEmpty { self.suggested.insert(forge) }
+                if !automatic || !accounts.isEmpty { self.cliOptions[forge] = accounts }
+            }
+        }
+    }
+
+    func connectCLI(_ forge: Forge, _ account: CLIAccount) {
+        guard authorizing == nil, !forge.linked, cliOptions[forge]?.contains(account) == true else { return }
+        if forge == .gitea { UserDefaults.standard.set(account.host, forKey: "giteaHost") }
+        connect(forge, false, cliUser: account.username)
+    }
+
     func prepareCredentials() {
         preparing = true
         DispatchQueue.global(qos: .userInitiated).async {
@@ -122,6 +146,15 @@ final class Inbox: ObservableObject {
                 switch result {
                 case .success:
                     self.protection = self.sessions.protected
+                    for f in Forge.allCases where self.sessions.session(f)?["cli_user"] != nil {
+                        self.cliLinked.insert(f)
+                    }
+                    if !UserDefaults.standard.bool(forKey: "cliOffered") {
+                        UserDefaults.standard.set(true, forKey: "cliOffered")
+                        if !Forge.allCases.contains(where: { $0.linked }) {
+                            for f in Forge.allCases { self.discoverCLI(f, automatic: true) }
+                        }
+                    }
                     self.refresh()
                 case .failure(LoginError.denied):
                     self.switchProtection(false)
@@ -281,6 +314,7 @@ final class Inbox: ObservableObject {
         do { try sessions.remove(forge) } catch { pauseStorage(forge, error); return }
         forge.keychainPaused = false
         platform = nil
+        cliLinked.remove(forge)
         snapshots[forge] = nil
         names[forge] = nil
         problems[forge] = nil
@@ -288,12 +322,14 @@ final class Inbox: ObservableObject {
         removeNotices(for: forge, keeping: [])
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["review-inbox"])
     }
-    func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil, credentials: GiteaCredentials? = nil) {
+    func connect(_ forge: Forge, _ includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil, credentials: GiteaCredentials? = nil, cliUser: String? = nil) {
         guard authorizing == nil, !forge.host.isEmpty else { return }
         cancel(forge)
+        suggested.remove(forge)
+        cliOptions[forge] = nil
         authorizing = forge
         managing = true
-        start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken, clientID: clientID, credentials: credentials)
+        start(forge, login: true, includePrivate: includePrivate, personalToken: personalToken, clientID: clientID, credentials: credentials, cliUser: cliUser)
     }
     func refresh(manual: Bool = false) {
         guard !preparing, !locked else { return }
@@ -306,10 +342,11 @@ final class Inbox: ObservableObject {
             start(f, login: false, includePrivate: false)
         }
     }
-    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil, credentials: GiteaCredentials? = nil) {
+    func start(_ f: Forge, login: Bool, includePrivate: Bool, personalToken: String? = nil, clientID: String? = nil, credentials: GiteaCredentials? = nil, cliUser: String? = nil) {
         let session = login ? nil : sessions.session(f)
         guard login || session != nil else { pauseStorage(f, LoginError.file); return }
         let worker = Worker(f)
+        worker.cliUser = cliUser
         worker.suppliedClientID = clientID
         worker.credentials = credentials
         worker.personalToken = personalToken
@@ -356,11 +393,13 @@ final class Inbox: ObservableObject {
                 }
             }
             storageMessage = nil
+            if session["cli_user"] != nil { cliLinked.insert(forge) }
+            else { cliLinked.remove(forge) }
             names[forge] = session["username"] as? String
             codes[forge] = nil
             if authorizing == forge {
                 authorizing = nil
-                managing = false
+                managing = !suggested.isEmpty || !scanning.isEmpty
                 present()
             }
             return
@@ -385,6 +424,7 @@ final class Inbox: ObservableObject {
     }
     func problem(_ code: String) -> String {
         switch code {
+        case "cli": return tr("Check the CLI account and permissions. If the account changed, sign out and reconnect.")
         case "otp": return tr("Gitea requires a valid two-factor code. Enter a fresh six-digit code.")
         case "scope": return tr("This Gitea instance rejected the requested read-only permissions. Try browser sign-in.")
         case "password_endpoint": return tr("Gitea could not find the user or token endpoint (404). Check the server and username.")

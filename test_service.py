@@ -265,3 +265,72 @@ class LoginTests(unittest.TestCase):
         reviews.append(dict(id=3, user=USER, state="APPROVED", submitted_at="2026-01-01T12:01:00Z"))
         updated = github_feed.inspect(get, feed, issue, "alice", {}, r)
         self.assertTrue(all(e["answered"] for e in updated["events"]))
+
+
+class CLITests(unittest.TestCase):
+    @patch("service.cli_run")
+    def test_gh_status_formats(self, run):
+        run.return_value.stdout = b""
+        run.return_value.stderr = b"Logged in to github.com as alice (keyring)"
+        self.assertEqual(s.discover("gh"), [dict(host=s.GITHUB, username="alice")])
+        run.return_value.stderr = (b"Logged in to github.com account bob\n Active account: false\n"
+                                   b"Logged in to github.com account alice\n Active account: true")
+        self.assertEqual(s.discover("gh")[0]["username"], "alice")
+        run.return_value.stderr = b"Not signed in"
+        self.assertEqual(s.discover("gh"), [])
+
+    @patch("service.cli_run")
+    def test_gt_active_accounts(self, run):
+        row = dict(host="https://" + GITEA, active=True, credential_available=True, user="alice")
+        run.return_value.stdout = json.dumps([
+            row, dict(row, host="https://other.example.org:3000/"), dict(row, active=False),
+            dict(row, credential_available=False), dict(row, host="http://example.org"),
+            dict(row, host="https://github.com"), dict(row, host="https://example.org/path")])
+        self.assertEqual([x["host"] for x in s.discover("gt")], [GITEA, "other.example.org:3000"])
+
+    @patch("service.cli_request")
+    def test_cli_login_resume_and_account_change(self, request):
+        for host in (GITEA, s.GITHUB):
+            messages = []
+            request.return_value = USER, {}
+            s.authorize(dict(host=host, login=True, cli_user="alice"), messages.append)
+            session = messages[0]["session"]
+            self.assertEqual(session, dict(host=host, username="alice", cli_user="alice", uid=12))
+            cfg = dict(host=host, session=session)
+            s.authorize(cfg, self.fail)
+            for changed in (dict(USER, id=13), dict(USER, login="bob")):
+                request.return_value = changed, {}
+                with self.assertRaisesRegex(RuntimeError, "cli"):
+                    s.authorize(cfg, self.fail)
+
+    @patch("service.cli_run")
+    def test_headers_and_pagination(self, run):
+        from subprocess import CompletedProcess
+        for host in (GITEA, s.GITHUB):
+            def page(n):
+                h = b"HTTP/2 200 OK\r\nX-Total-Count: 2\r\n\r\n"
+                body = json.dumps([n]).encode()
+                return CompletedProcess([], 0, h + body if host == s.GITHUB else body,
+                                        b"" if host == s.GITHUB else h)
+            run.side_effect = [page(1), page(2)]
+            self.assertEqual(s.Client(host, None, cli_user="alice").get("user/teams", page=1), [1, 2])
+            args = run.call_args.args
+            self.assertEqual(args[0], "gh" if host == s.GITHUB else "gt")
+            self.assertIn("page=2", args[-1])
+            if host == GITEA:
+                self.assertIn("https://" + host, args)
+                self.assertIn("alice", args)
+
+    @patch("service.subprocess.run", side_effect=FileNotFoundError)
+    def test_missing_tool(self, run):
+        with self.assertRaisesRegex(RuntimeError, "cli"):
+            s.discover("gh")
+        self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
+
+    @patch("service.cli_run")
+    def test_cli_errors_are_redacted(self, run):
+        run.return_value.returncode = 1
+        run.return_value.stderr = b"command failed"
+        run.return_value.stdout = b"private message"
+        with self.assertRaisesRegex(RuntimeError, "^cli$"):
+            s.cli_request(GITEA, "alice", "user")

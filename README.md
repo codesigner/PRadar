@@ -48,6 +48,12 @@ Click the **bell** to enable notifications. If PRadar needs permission when you 
 <details>
 <summary>Sign-in options, private repositories and Gitea setup</summary>
 
+### Use a signed-in CLI account
+
+On first launch, select a detected **gh** (GitHub.com) or **gt** (Gitea) account, or choose **Not Now**. You can connect both services. Later, open **Accounts** and choose **Sign in with gh** or **Sign in with gt**. If no account appears, run `gh auth login` or `gt auth login` in Terminal and try again.
+
+PRadar runs read-only API requests through the CLI with its existing access, including any accessible private repositories. It saves the server and account identity without importing the CLI token. Keep the tool installed and signed in. **Sign out** disconnects PRadar only. To switch identities, disconnect and select the new account.
+
 ### GitHub.com
 
 Choose **Sign in with GitHub**, copy the device code into the GitHub page that opens, and confirm access. PRadar syncs automatically after authorization.

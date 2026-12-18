@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 import re
+import os
+import subprocess
 import secrets
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -58,8 +60,78 @@ def request(url, form=None, token=None, *, personal=False):
         raise RuntimeError("access" if e.code == 403 else "request") from None
 
 
+def cli_run(tool, *args, timeout=30):
+    # Finder's PATH excludes Homebrew and user installations. Never search the
+    # working directory or inherit shell token overrides and debug settings.
+    paths = ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"),
+             os.path.expanduser("~/bin"), os.path.expanduser("~/go/bin"), "/usr/bin", "/bin"]
+    env = {k: os.environ[k] for k in ("HOME", "USER", "TMPDIR", "XDG_CONFIG_HOME",
+           "GH_CONFIG_DIR", "GITEA_CLI_CONFIG_DIR", "HTTPS_PROXY", "NO_PROXY",
+           "SSL_CERT_FILE") if k in os.environ}
+    env.update(PATH=os.pathsep.join(paths), GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1",
+               NO_COLOR="1", LC_ALL="C")
+    try:
+        return subprocess.run([tool, *args], cwd="/", env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError("cli") from None
+
+
+def discover(tool):
+    if tool == "gh":
+        result = cli_run("gh", "auth", "status", "--hostname", GITHUB, timeout=12)
+        # Older gh writes status to stderr. Never forward raw command output.
+        status = (result.stdout + result.stderr).decode(errors="replace")
+        for block in re.split(r"(?=Logged in to github\.com )", status):
+            match = re.match(r"Logged in to github\.com (?:account|as) ([\w.-]+)", block)
+            if match and "Active account: false" not in block:
+                return [{"host": GITHUB, "username": match[1]}]
+        return []
+    if tool != "gt":
+        raise RuntimeError("cli")
+    result = cli_run("gt", "auth", "status", "--json", "host,user,active,credential_available", timeout=12)
+    accounts = []
+    for row in json.loads(result.stdout):
+        if not (row.get("active") and row.get("credential_available") and row.get("user")):
+            continue
+        host = row["host"].lower().removeprefix("https://").removesuffix("/").removesuffix(":443")
+        try:
+            if host == GITHUB:
+                continue
+            api_root(host)
+        except RuntimeError:
+            continue
+        accounts.append({"host": host, "username": row["user"]})
+    return accounts
+
+
+def cli_request(host, username, endpoint):
+    if not re.fullmatch(r"(?:user|repos|search)(?:/[\w.-]+)*(?:\?[^#\s]*)?", endpoint) or ".." in endpoint.split("?")[0].split("/"):
+        raise RuntimeError("request")
+    if host == GITHUB:
+        result = cli_run("gh", "api", "--hostname", GITHUB, "-i", endpoint)
+        headers, _, body = result.stdout.replace(b"\r\n", b"\n").partition(b"\n\n")
+    else:
+        result = cli_run("gt", "api", "--no-input", "--host", "https://" + host,
+                         "--user", username, "-i", endpoint)
+        headers, body = result.stderr, result.stdout
+    fields = {}
+    for line in headers.decode(errors="replace").splitlines():
+        name, _, value = line.partition(":")
+        if name.lower() in ("link", "x-total-count", "x-ratelimit-remaining"):
+            fields[name.title()] = value.strip()
+    if result.returncode:
+        if b" 429" in headers or fields.get("X-Ratelimit-Remaining") == "0":
+            raise RuntimeError("rate")
+        if b" 403" in headers:
+            raise RuntimeError("access")
+        raise RuntimeError("cli")
+    return json.loads(body), fields
+
+
 class Client:
-    def __init__(self, host, token, personal=False):
+    def __init__(self, host, token, personal=False, *, cli_user=None):
+        self.cli_user = cli_user
         self.personal = personal
         self.host, self.token = host, token
 
@@ -71,8 +143,11 @@ class Client:
             params.setdefault("page", 1)
             params["per_page" if self.host == GITHUB else "limit"] = size
         while True:
-            url = api_root(self.host) + path + ("?" + urlencode(params) if params else "")
-            data, headers = request(url, token=self.token, personal=self.personal)
+            endpoint = path + ("?" + urlencode(params) if params else "")
+            if self.cli_user:
+                data, headers = cli_request(self.host, self.cli_user, endpoint)
+            else:
+                data, headers = request(api_root(self.host) + endpoint, token=self.token, personal=self.personal)
             if not multiple:
                 return data
             if path == "search/issues":
@@ -268,6 +343,19 @@ def password_login(host, credentials, next_code=None):
 def authorize(config, send, next_code=None):
     host = config["host"]
     api_root(host)
+    login = config.get("login")
+    auth = config if login else config["session"]
+    if "cli_user" in auth:
+        username = auth["cli_user"]
+        if auth["host"] != host or not isinstance(username, str) or not username:
+            raise RuntimeError("cli")
+        client = Client(host, None, cli_user=username)
+        user = client.get("user")
+        if user["login"].casefold() != username.casefold() or (not login and auth["uid"] != user["id"]):
+            raise RuntimeError("cli")
+        if login:
+            send({"session": dict(host=host, cli_user=username, uid=user["id"], username=user["login"])})
+        return client, user
     if config.get("login"):
         expected_uid = None
         if "credentials" in config:

@@ -119,3 +119,8 @@
 "Make room for PRadar?" = "Make room for PRadar?";
 "Not Now" = "Not Now";
 "Enable PRadar in Accessibility so it can move and resize other windows when pinned. If PRadar is missing, click + and select it in Applications. Without access, the sidebar stays on top." = "Enable PRadar in Accessibility so it can move and resize other windows when pinned. If PRadar is missing, click + and select it in Applications. Without access, the sidebar stays on top.";
+"Use an account signed in with %@?" = "Use an account signed in with %@?";
+"Sign in with %@" = "Sign in with %@";
+"No account found. Run %@ in Terminal, then try again." = "No account found. Run %@ in Terminal, then try again.";
+"Connected via %@. Signing out here keeps Terminal signed in." = "Connected via %@. Signing out here keeps Terminal signed in.";
+"Check the CLI account and permissions. If the account changed, sign out and reconnect." = "Check the CLI account and permissions. If the account changed, sign out and reconnect.";

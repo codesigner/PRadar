@@ -119,3 +119,8 @@
 "Make room for PRadar?" = "讓其他視窗為 PRadar 騰出空間？";
 "Not Now" = "稍後再說";
 "Enable PRadar in Accessibility so it can move and resize other windows when pinned. If PRadar is missing, click + and select it in Applications. Without access, the sidebar stays on top." = "請在「輔助使用」中開啟 PRadar，固定側邊欄時即可自動移動及調整其他視窗大小。若清單中沒有 PRadar，請按「+」，從「應用程式」加入。若暫不授權，側邊欄仍會固定並覆蓋其他視窗。";
+"Use an account signed in with %@?" = "使用 %@ 已登入的帳號？";
+"Sign in with %@" = "透過 %@ 登入";
+"No account found. Run %@ in Terminal, then try again." = "找不到已登入的帳號。請在終端機執行 %@ 後重試。";
+"Connected via %@. Signing out here keeps Terminal signed in." = "已透過 %@ 連線。在此登出不會影響終端機的登入狀態。";
+"Check the CLI account and permissions. If the account changed, sign out and reconnect." = "請檢查命令列工具的帳號與權限。若已切換帳號，請登出後重新連線。";

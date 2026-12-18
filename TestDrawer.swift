@@ -87,6 +87,15 @@ extension Delegate {
         precondition(fifth.session(a) == nil && fifth.session(b) != nil && reads == count)
         try fifth.remove(b)
         precondition(!FileManager.default.fileExists(atPath: path.path))
+        try fifth.save(["host": b.host, "cli_user": "alice", "uid": 12], for: b)
+        let restored = store()
+        try restored.prepare()
+        precondition(b.linked && restored.session(b)?["cli_user"] as? String == "alice")
+        try restored.remove(b)
+        precondition(!b.linked && restored.session(b) == nil)
+        try restored.save(["host": b.host, "cli_user": "bob", "uid": 13], for: b)
+        precondition(restored.session(b)?["cli_user"] as? String == "bob")
+        try restored.remove(b)
         print("Vault migration, one startup read, authentication, rotation, opt-out, denial and sign-out passed")
     }
 

@@ -1,4 +1,4 @@
-"""Read Gitea and GitHub directly over HTTPS. Only derived events and sync metadata are stored."""
+"""Read Gitea and GitHub via HTTPS or their CLIs. Only derived events and sync metadata are stored."""
 import json
 import re
 import sys
@@ -295,6 +295,9 @@ def snapshot(user=None, *, host):
             data = github_feed.sync(client.get, sys.modules[__name__], user["login"], old)
         else:
             data = sync(user["login"], old)
+        # gh can switch active accounts between subprocesses. Discard a mixed sync.
+        if host == service.GITHUB and client.cli_user and client.get("user")["id"] != user["id"]:
+            raise RuntimeError("cli")
         save(path, data)
         if data["failed"]:
             failed_count = len(data["failed"])
@@ -326,11 +329,14 @@ def next_code():
 if __name__ == "__main__":
     try:
         config = json.loads(sys.stdin.readline())
+        if "discover" in config:
+            send({"accounts": service.discover(config["discover"])})
+            sys.exit(0)
         client, identity = service.authorize(config, send, next_code)
         send({"snapshot": snapshot(identity, host=client.host)})
     except PermissionError:
         send({"failure": "auth"})
     except RuntimeError as exc:
-        send({"failure": str(exc) if str(exc) in ("credentials", "otp", "scope", "password_endpoint", "password_redirect", "password_disabled", "token", "client", "discovery", "access", "rate", "incomplete") else "network"})
+        send({"failure": str(exc) if str(exc) in ("cli", "credentials", "otp", "scope", "password_endpoint", "password_redirect", "password_disabled", "token", "client", "discovery", "access", "rate", "incomplete") else "network"})
     except Exception:
         send({"failure": "network"})
