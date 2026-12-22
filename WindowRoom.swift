@@ -6,20 +6,48 @@ struct SidebarSpace: Equatable {
     static let gap: CGFloat = 4
     let display: CGRect
     let work: CGRect
-    let left: CGFloat
+    let side: DockSide
+    let boundary: CGFloat
+    let occupied: CGRect
 
-    init(screen: CGRect, visible: CGRect, sidebar: CGRect, primaryTop: CGFloat) {
+    init(screen: CGRect, visible: CGRect, sidebar: CGRect, primaryTop: CGFloat, side: DockSide = .left) {
         display = CGRect(x: screen.minX, y: primaryTop - screen.maxY, width: screen.width, height: screen.height)
         work = CGRect(x: visible.minX, y: primaryTop - visible.maxY, width: visible.width, height: visible.height)
-        left = sidebar.maxX + Self.gap
+        self.side = side
+        occupied = CGRect(x: sidebar.minX, y: primaryTop-sidebar.maxY, width: sidebar.width, height: sidebar.height)
+        switch side {
+        case .left: boundary = sidebar.maxX + Self.gap
+        case .right: boundary = sidebar.minX - Self.gap
+        case .top: boundary = primaryTop - sidebar.minY + Self.gap
+        case .bottom: boundary = primaryTop - sidebar.maxY - Self.gap
+        }
     }
 
     func adjusted(_ frame: CGRect) -> CGRect? {
         let intersection = display.intersection(frame)
-        guard !intersection.isNull, frame.intersects(work), frame.minX < left,
-              intersection.width * intersection.height > frame.width * frame.height / 2,
-              work.maxX - left >= 220 else { return nil }
-        return CGRect(x: left, y: frame.minY, width: min(frame.width, work.maxX - left), height: frame.height)
+        guard !intersection.isNull, frame.intersects(work),
+              intersection.width * intersection.height > frame.width * frame.height / 2 else { return nil }
+        if side.horizontal && !occupied.insetBy(dx: -Self.gap, dy: -Self.gap).intersects(frame) { return nil }
+        var result = frame
+        switch side {
+        case .left:
+            guard frame.minX < boundary, work.maxX - boundary >= 220 else { return nil }
+            result.origin.x = boundary
+            result.size.width = min(frame.width, work.maxX - boundary)
+        case .right:
+            guard frame.maxX > boundary, boundary - work.minX >= 220 else { return nil }
+            result.size.width = min(frame.width, boundary - work.minX)
+            result.origin.x = boundary - result.width
+        case .top:
+            guard frame.minY < boundary, work.maxY - boundary >= 220 else { return nil }
+            result.origin.y = boundary
+            result.size.height = min(frame.height, work.maxY - boundary)
+        case .bottom:
+            guard frame.maxY > boundary, boundary - work.minY >= 220 else { return nil }
+            result.size.height = min(frame.height, boundary - work.minY)
+            result.origin.y = boundary - result.height
+        }
+        return result
     }
 }
 
@@ -201,16 +229,20 @@ final class WindowRoom {
                 AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, v)
             }
         }
-        if current.width > target.width { resize() }
+        if current.width > target.width || current.height > target.height { resize() }
         var origin = target.origin
         if let workArea, current.width > target.width {
             // Some apps enforce a minimum width. Keep their right edge reachable.
             let actualWidth = frame(window)?.width ?? current.width
             origin.x = max(workArea.minX, min(target.minX, workArea.maxX - actualWidth))
         }
+        if let workArea, current.height > target.height {
+            let height = frame(window)?.height ?? current.height
+            origin.y = max(workArea.minY, min(target.minY, workArea.maxY - height))
+        }
         if let v = AXValueCreate(.cgPoint, &origin) {
             AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, v)
         }
-        if current.width < target.width { resize() }
+        if current.width < target.width || current.height < target.height { resize() }
     }
 }

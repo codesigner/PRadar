@@ -145,6 +145,15 @@ def events(pr, timeline, inline, me, teams, requested, previous=None, *, reviews
     return dict(ready=ready, draft=draft, approved_at=approved, events=result)
 
 
+def card_info(pr, detail):
+    stats = {key: detail[key] for key in ("additions", "deletions", "changed_files")
+             if type(detail.get(key)) is int and detail[key] >= 0}
+    avatar = (pr.get("user") or {}).get("avatar_url")
+    if isinstance(avatar, str):
+        stats["avatar"] = avatar
+    return stats
+
+
 def roster_entry(pr, detail, me, teams, reviewed):
     """One current membership per PR, independent of timeline events."""
     personal = any(u.get("login") == me for u in detail.get("requested_reviewers") or [])
@@ -163,7 +172,7 @@ def roster_entry(pr, detail, me, teams, reviewed):
 
 
 def roster_rows(data):
-    return sorted((p["roster"] for p in data.get("prs", {}).values()
+    return sorted((dict(p["roster"], card=p.get("card")) for p in data.get("prs", {}).values()
                    if p.get("roster") and p["state"] == "open" and not p["draft"]),
                   key=lambda entry: entry["updated"], reverse=True)
 
@@ -188,6 +197,7 @@ def inspect_pr(get, pr, me, teams, requested, mentioned, previous):
     if pr["state"] == "open" and not record["draft"] and login(pr) != me:
         detail = get(f"{root}/pulls/{number}")
         reviewed = any(t["type"] == "review" and login(t) == me for t in timeline)
+        record["card"] = card_info(pr, detail)
         record["roster"] = roster_entry(pr, detail, me, teams, reviewed)
     record.update(
         repo=repo, number=number, title=pr["title"], author=login(pr), state=pr["state"]
@@ -231,7 +241,7 @@ def sync(me, old):
     for url, pr in current.items():
         prev = prs.get(url)
         signature = [
-            8,
+            9,
             pr["title"],
             pr["updated_at"],
             pr["pull_request"]["draft"],
@@ -310,8 +320,55 @@ def snapshot(user=None, *, host):
                 failedCount=failed_count,
                 items=[dict(e, id=f'{p["repo"]}#{p["number"]}/{e["id"]}',
                             repo=p["repo"], number=p["number"], title=p["title"],
-                            author=p["author"], state=p["state"]) for p,e in rows(data)
+                            author=p["author"], state=p["state"], card=p.get("card")) for p,e in rows(data)
                        if not e["id"].startswith("r-")])
+
+
+def preview(get, repo, number, github):
+    if (not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or any(p in {".", ".."} for p in repo.split("/"))
+            or type(number) is not int or number <= 0):
+        raise ValueError("preview")
+    root = f"repos/{repo}"
+    path = f"{root}/pulls/{number}"
+    detail = get(path)
+    result = {"summary": str(detail.get("body") or "").strip()[:2000]}
+    try:
+        states = {}
+        for review in get(path + "/reviews", page=1):
+            state = review.get("state")
+            if login(review) and state in {"APPROVED", "REQUEST_CHANGES", "CHANGES_REQUESTED", "DISMISSED"}:
+                states[login(review)] = "DISMISSED" if review.get("dismissed") or review.get("stale") else state
+        result["approvals"] = sum(v == "APPROVED" for v in states.values())
+        result["changes"] = sum(v in {"REQUEST_CHANGES", "CHANGES_REQUESTED"} for v in states.values())
+    except (RuntimeError, OSError, ValueError, KeyError):
+        pass
+    sha = (detail.get("head") or {}).get("sha", "")
+    if not re.fullmatch("[0-9a-fA-F]{7,64}", sha):
+        return result
+    statuses = []
+    try:
+        status = get(f"{root}/commits/{sha}/status")
+        if status.get("statuses") or status.get("total_count"):
+            statuses.append(status.get("state"))
+    except (RuntimeError, OSError, ValueError):
+        pass
+    if github:
+        try:
+            checks = get(f"{root}/commits/{sha}/check-runs")
+            for check in checks.get("check_runs", []):
+                statuses.append(check.get("conclusion") or "pending")
+            if checks.get("total_count", 0) > len(checks.get("check_runs", [])):
+                statuses.append("unknown")
+        except (RuntimeError, OSError, ValueError):
+            pass
+    if statuses:
+        if any(s in {"error", "failure", "cancelled", "timed_out", "action_required"} for s in statuses):
+            result["ci"] = "failure"
+        elif "pending" in statuses or "running" in statuses:
+            result["ci"] = "pending"
+        elif all(s in {"success", "neutral", "skipped"} for s in statuses) and "success" in statuses:
+            result["ci"] = "success"
+    return result
 
 
 def send(message):
@@ -331,6 +388,17 @@ if __name__ == "__main__":
         config = json.loads(sys.stdin.readline())
         if "discover" in config:
             send({"accounts": service.discover(config["discover"])})
+            sys.exit(0)
+        if "preview" in config:
+            auth = config["session"]
+            reader = service.Client(auth["host"], auth.get("access_token"), auth.get("personal", False),
+                                    cli_user=auth.get("cli_user"))
+            if reader.cli_user and reader.get("user")["id"] != auth["uid"]:
+                raise RuntimeError("cli")
+            result = preview(reader.get, config["preview"], config["number"], reader.host == service.GITHUB)
+            if reader.cli_user and reader.get("user")["id"] != auth["uid"]:
+                raise RuntimeError("cli")
+            send(result)
             sys.exit(0)
         client, identity = service.authorize(config, send, next_code)
         send({"snapshot": snapshot(identity, host=client.host)})

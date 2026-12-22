@@ -2,11 +2,21 @@ import CryptoKit
 import SwiftUI
 import Security
 
-enum Forge: String, CaseIterable, Identifiable {
-    case gitea, github
+struct Forge: Hashable, Identifiable, Codable {
+    let rawValue: String
+    static let github = Forge(rawValue: "github")
+    static let gitea = Forge(rawValue: "gitea")
+    static let allCases = [gitea, github]
+    var isAccount: Bool { !Self.allCases.contains(self) }
+    var platform: Forge { host == "github.com" ? .github : .gitea }
+    static func account(_ session: [String:Any]) -> Forge? {
+        guard let host = session["host"] as? String, let uid = session["uid"] as? Int, uid > 0,
+              host == "github.com" || server(host) == host else { return nil }
+        return Forge(rawValue: host + "-" + String(uid))
+    }
     var id: String { rawValue }
-    var tool: String { self == .github ? "gh" : "gt" }
-    var name: String { self == .github ? "GitHub" : "Gitea" }
+    var tool: String { platform == .github ? "gh" : "gt" }
+    var name: String { platform == .github ? "GitHub" : "Gitea" }
 
     static func server(_ input: String) -> String? {
         var value = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -23,6 +33,7 @@ enum Forge: String, CaseIterable, Identifiable {
         return port == 443 ? String(parts[0]) : value
     }
     var host: String {
+        if isAccount, let split = rawValue.lastIndex(of: "-") { return String(rawValue[..<split]) }
         if self == .github { return "github.com" }
         return Self.server(UserDefaults.standard.string(forKey: "giteaHost") ?? "") ?? ""
     }
@@ -33,7 +44,7 @@ enum Forge: String, CaseIterable, Identifiable {
         return domain.lowercased() + suffix == host
     }
     var clientID: String {
-        if self == .gitea {
+        if platform == .gitea {
             guard !host.isEmpty else { return "" }
             if let local = UserDefaults.standard.dictionary(forKey: "giteaClientIDs")?[host] as? String { return local }
             return ""
@@ -50,9 +61,9 @@ enum Forge: String, CaseIterable, Identifiable {
         nonmutating set { UserDefaults.standard.set(newValue, forKey: "localFile." + host) }
     }
     var keychainPaused: Bool {
-        get { UserDefaults.standard.bool(forKey: "keychainPaused." + host) }
+        get { UserDefaults.standard.bool(forKey: "keychainPaused." + rawValue) }
         nonmutating set {
-            let key = "keychainPaused." + host
+            let key = "keychainPaused." + rawValue
             if newValue { UserDefaults.standard.set(true, forKey: key) }
             else { UserDefaults.standard.removeObject(forKey: key) }
         }
@@ -227,8 +238,14 @@ final class SessionCache {
             guard let plain = value["records"] as? Records else { throw LoginError.file }
             records = plain
         }
-        guard records.allSatisfy({ !$0.key.isEmpty && $0.value["host"] as? String == $0.key }) else { throw LoginError.file }
-        return records
+        var normalized = Records()
+        for (key, session) in records {
+            guard let host = session["host"] as? String, !host.isEmpty else { throw LoginError.file }
+            let target = Forge.account(session)?.rawValue ?? host
+            guard (key == host || key == target), normalized[target] == nil else { throw LoginError.file }
+            normalized[target] = session
+        }
+        return normalized
     }
 
     private func commit(_ records: Records, protect: Bool) throws {
@@ -262,7 +279,7 @@ final class SessionCache {
             if let active, old == nil { keys.delete(active.id) }
             throw LoginError.file
         }
-        entries = records
+        entries = try decode(["records": records], key: nil)
         wrapping = active
         protected = protect
         defaults.removeObject(forKey: "skipLockedVault")
@@ -312,7 +329,7 @@ final class SessionCache {
             ready = true
         }
         for f in Forge.allCases {
-            f.linked = entries[f.host] != nil
+            f.linked = accounts.contains { $0.host == f.host }
             f.keychainPaused = false
         }
     }
@@ -339,12 +356,26 @@ final class SessionCache {
         for f in Forge.allCases { f.linked = false; f.keychainPaused = false }
     }
 
-    func session(_ forge: Forge) -> Session? { entries[forge.host] }
+    var accounts: [Forge] {
+        entries.values.compactMap { record in
+            Forge.account(record) ?? Forge.allCases.first { record["host"] as? String == $0.host }
+        }.sorted { $0.rawValue < $1.rawValue }
+    }
+
+    private func key(for forge: Forge) -> String? {
+        if forge.isAccount { return forge.rawValue }
+        let matches = entries.filter { $0.value["host"] as? String == forge.host }
+        return matches.count == 1 ? matches.first?.key : nil
+    }
+    func session(_ forge: Forge) -> Session? { key(for: forge).flatMap { entries[$0] } }
 
     func save(_ session: Session, for forge: Forge) throws {
         guard ready, !forge.host.isEmpty, session["host"] as? String == forge.host else { throw LoginError.invalid }
         var next = entries
-        next[forge.host] = session
+        let target = Forge.account(session) ?? forge
+        guard !forge.isAccount || Forge.account(session) == forge else { throw LoginError.invalid }
+        next[forge.host] = nil
+        next[target.isAccount ? target.rawValue : target.host] = session
         try commit(next, protect: protected)
         forge.linked = true
         forge.keychainPaused = false
@@ -353,9 +384,10 @@ final class SessionCache {
     func remove(_ forge: Forge) throws {
         guard ready else { throw LoginError.keychain }
         var next = entries
-        next[forge.host] = nil
+        guard let key = key(for: forge) else { throw LoginError.invalid }
+        next[key] = nil
         try commit(next, protect: protected)
-        forge.linked = false
+        forge.linked = accounts.contains { $0.host == forge.host }
     }
 
     func clearAll() { entries.removeAll(); wrapping = nil; ready = false }
@@ -428,6 +460,16 @@ final class Worker {
         try execute(config, result: result)
     }
 
+    func preview(_ repo: String, number: Int, session: SessionCache.Session) -> Details? {
+        var response: Details?
+        try? execute(["preview": repo, "number": number, "session": session]) { message in
+            if let data = try? JSONSerialization.data(withJSONObject: message) {
+                response = try? JSONDecoder().decode(Details.self, from: data)
+            }
+        }
+        return response
+    }
+
     func discover() -> [CLIAccount] {
         var accounts: [CLIAccount] = []
         try? execute(["discover": forge.tool]) { message in
@@ -484,10 +526,10 @@ struct ForgeIcon: View {
         return (forge, image)
     })
     var body: some View {
-        if let icon = Self.icons[forge] {
+        if let icon = Self.icons[forge.platform] {
             Image(nsImage: icon).renderingMode(.template).resizable()
                 .frame(width: size, height: size)
-                .foregroundColor(forge == .gitea ? Color(nsColor: .systemGreen) : .primary)
+                .foregroundColor(forge.platform == .gitea ? Color(nsColor: .systemGreen) : .primary)
                 .help(forge.name).accessibilityLabel(forge.name)
         } else { Text(forge.name) }
     }
@@ -729,7 +771,7 @@ struct AccountView: View {
     }
 
     @ViewBuilder private func cliButton(_ forge: Forge) -> some View {
-        if !forge.linked && inbox.authorizing != forge && inbox.cliOptions[forge]?.isEmpty != false {
+        if inbox.authorizing != forge && inbox.cliOptions[forge]?.isEmpty != false {
             Button {
                 inbox.discoverCLI(forge)
             } label: {
@@ -775,14 +817,30 @@ struct AccountView: View {
                 if let message = inbox.storageMessage {
                     Text(message).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
+                ForEach(inbox.connected) { account in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            ForgeIcon(forge: account, size: 16)
+                            Text("@" + (inbox.names[account] ?? "")).bold().lineLimit(1)
+                            Spacer()
+                            Button(tr("Sign out")) { inbox.disconnect(account) }.controlSize(.small)
+                        }
+                        Text(verbatim: account.host).foregroundStyle(.secondary)
+                        if inbox.cliLinked.contains(account) {
+                            Text(String(format: tr("Connected via %@. Signing out here keeps Terminal signed in."), account.tool)).font(.caption)
+                        }
+                        if let problem = inbox.problems[account] { Text(problem).foregroundStyle(.orange) }
+                    }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                }
+                if !inbox.connected.isEmpty { Text(tr("Add account")).font(.headline) }
                 ForEach(Forge.allCases) { forge in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             ForgeIcon(forge: forge, size: 20)
                             Text(forge.name).font(.headline)
                             Spacer()
-                            if !inbox.slim && (forge.linked || method(forge) != .cli) { Text(forge.host).foregroundStyle(.secondary).lineLimit(1).help(forge.host) }
-                            if forge == .gitea && !forge.linked && !editingServer && method(forge) != .cli && inbox.workers[forge] == nil {
+                            if !inbox.slim && method(forge) != .cli { Text(forge.host).foregroundStyle(.secondary).lineLimit(1).help(forge.host) }
+                            if forge == .gitea && !editingServer && method(forge) != .cli && inbox.workers[forge] == nil {
                                 Button(tr("Change server")) {
                                     serverInput = forge.host
                                     token = ""
@@ -790,7 +848,7 @@ struct AccountView: View {
                                 }.controlSize(.small)
                             }
                         }
-                        if inbox.slim && !forge.host.isEmpty && (forge.linked || method(forge) != .cli) {
+                        if inbox.slim && !forge.host.isEmpty && method(forge) != .cli {
                             Text(forge.host).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(forge.host)
                         }
                         if let username = inbox.names[forge] {
@@ -810,7 +868,7 @@ struct AccountView: View {
                                 }
                             }
                         }
-                        if !forge.linked && inbox.authorizing != forge { loginMethod(forge) }
+                        if inbox.authorizing != forge { loginMethod(forge) }
                         if inbox.authorizing == forge {
                             if forge == .gitea && inbox.waitingForCode {
                                 Text(tr("Email verified. Wait for your authenticator to show a new code, then enter it within two minutes."))
@@ -830,47 +888,32 @@ struct AccountView: View {
                                     Button(tr("Cancel")) { inbox.cancel(forge) }
                                 }
                             }
-                        } else if !forge.linked && method(forge) == .cli {
+                        } else if method(forge) == .cli {
                             if inbox.scanning.contains(forge) {
                                 ProgressView().controlSize(.small)
                             } else {
                                 cliChoices(forge)
                                 cliButton(forge)
                             }
-                        } else if forge == .gitea && !forge.linked && editingServer {
+                        } else if forge == .gitea && editingServer {
                             serverForm
-                        } else if forge == .gitea && !forge.linked {
+                        } else if forge == .gitea {
                             giteaLogin
-                        } else if forge.clientID.isEmpty && !forge.linked {
+                        } else if forge.clientID.isEmpty {
                             Text(tr("Browser sign-in is unavailable in this build.")).foregroundStyle(.secondary)
                         } else {
-                            if forge == .github && !forge.linked {
+                            if forge == .github {
                                 Toggle(tr("Include private repositories (repo scope)"), isOn: $includePrivate)
                                 if includePrivate { Text(tr("GitHub grants write access with repo. This app only reads PR data.")).font(.caption) }
                             }
-                            if inbox.cliLinked.contains(forge) {
-                                Text(String(format: tr("Connected via %@. Signing out here keeps Terminal signed in."), forge.tool))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            HStack {
-                                if !forge.linked || (forge == .github && inbox.problems[forge] != nil && !inbox.cliLinked.contains(forge)) {
-                                    Button(tr("Sign in with GitHub")) {
-                                        inbox.connect(forge, includePrivate)
-                                    }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
-                                }
-                                if forge.linked {
-                                    Button(tr("Sign out")) {
-                                        inbox.disconnect(forge)
-                                        methods[forge] = nil
-                                        inbox.cliOptions[forge] = nil
-                                    }
-                                }
-                            }
+                            Button(tr("Sign in with GitHub")) {
+                                inbox.connect(forge, includePrivate)
+                            }.buttonStyle(.borderedProminent).disabled(inbox.authorizing != nil)
                         }
                     }.disabled(inbox.locked).padding(inbox.slim ? 9 : 15).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                 }
-                Text(tr("One key protects both accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.")).font(.caption).foregroundStyle(.secondary)
+                Text(tr("One key protects all accounts. Turning protection off saves tokens in plain text. If you deny access at launch, sign in again.")).font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical, 14).padding(.horizontal, 2)
         }.onReceive(inbox.drawerHidden) {
             showPasswordIssue = false

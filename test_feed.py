@@ -291,5 +291,41 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual(feed.snapshot(host="git.example.org")["updated"], 0)
 
 
+class CardInfoTests(unittest.TestCase):
+    def test_card_stats_and_avatar(self):
+        avatar = "https://git.example.org/avatars/1"
+        detail = dict(additions=0, deletions=4, changed_files=1, body="not cached")
+        self.assertEqual(feed.card_info({"user": {"avatar_url": avatar}}, detail),
+                         dict(avatar=avatar, additions=0, deletions=4, changed_files=1))
+
+    def test_unavailable_stats_are_omitted(self):
+        self.assertEqual(feed.card_info({}, dict(additions=None, deletions=-1, changed_files="3")), {})
+
+class PreviewTests(unittest.TestCase):
+    def test_latest_decision_and_check_failure(self):
+        def get(path, **kwargs):
+            if path.endswith("/reviews"):
+                return [dict(user=dict(login="a"), state=state) for state in ["APPROVED", "CHANGES_REQUESTED"]]
+            if path.endswith("/status"):
+                return dict(total_count=1, state="success")
+            if path.endswith("/check-runs"):
+                return dict(check_runs=[dict(conclusion="failure")])
+            return dict(head=dict(sha="a" * 40), body="x" * 2400)
+
+        result = feed.preview(get, "org/project", 1, True)
+        self.assertEqual(result, dict(approvals=0, changes=1, summary="x" * 2000, ci="failure"))
+
+    def test_optional_permissions_and_input(self):
+        def get(path, **kwargs):
+            if path.endswith("/1"):
+                return dict(head=dict(sha="1" * 40))
+            raise PermissionError()
+
+        self.assertEqual(feed.preview(get, "org/project", 1, False), dict(summary=""))
+        for invalid in ["org/..", "repo", "a/b?key", "//other", "https://example.org/test"]:
+            with self.assertRaises(ValueError):
+                feed.preview(get, invalid, 1, False)
+
+
 if __name__ == "__main__":
     unittest.main()

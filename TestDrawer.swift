@@ -1,3 +1,4 @@
+import SwiftUI
 @preconcurrency import WebKit
 import CryptoKit
 import AppKit
@@ -87,7 +88,21 @@ extension Delegate {
         precondition(fifth.session(a) == nil && fifth.session(b) != nil && reads == count)
         try fifth.remove(b)
         precondition(!FileManager.default.fileExists(atPath: path.path))
-        try fifth.save(["host": b.host, "cli_user": "alice", "uid": 12], for: b)
+        let loginModel = Inbox(sessions: fifth)
+        loginModel.suggested = [a]
+        loginModel.scanning = [a]
+        loginModel.managing = true
+        loginModel.authorizing = b
+        loginModel.workers[b] = Worker(b)
+        precondition(!loginModel.canReturnToInbox)
+        loginModel.receive(["session": ["host": b.host, "cli_user": "alice", "username": "alice", "uid": 12]], from: b)
+        precondition(!loginModel.showAccounts && loginModel.authorizing == nil)
+        loginModel.managing = true
+        precondition(loginModel.canReturnToInbox)
+        loginModel.returnToInbox()
+        precondition(!loginModel.showAccounts && loginModel.suggested == [a])
+        loginModel.cancel(b)
+        print("Login returns to inbox despite another CLI suggestion or pending scan")
         let restored = store()
         try restored.prepare()
         precondition(b.linked && restored.session(b)?["cli_user"] as? String == "alice")
@@ -95,7 +110,20 @@ extension Delegate {
         precondition(!b.linked && restored.session(b) == nil)
         try restored.save(["host": b.host, "cli_user": "bob", "uid": 13], for: b)
         precondition(restored.session(b)?["cli_user"] as? String == "bob")
-        try restored.remove(b)
+        let alice = Forge(rawValue: "github.com-12")
+        let bob = Forge(rawValue: "github.com-13")
+        try restored.save(["host": b.host, "username": "alice", "uid": 12], for: b)
+        let extra = Forge(rawValue: "other-host.example.org-12")
+        try restored.save(["host": extra.host, "username": "alice", "uid": 12], for: extra)
+        let reopened = store()
+        try reopened.prepare()
+        precondition(Set(reopened.accounts) == [alice, bob, extra])
+        precondition(reopened.session(b) == nil && reopened.session(alice)?["username"] as? String == "alice")
+        precondition(reopened.session(bob)?["cli_user"] as? String == "bob")
+        try reopened.remove(alice)
+        precondition(reopened.session(alice) == nil && reopened.session(bob) != nil && b.linked)
+        try reopened.remove(bob)
+        try reopened.remove(extra)
         print("Vault migration, one startup read, authentication, rotation, opt-out, denial and sign-out passed")
     }
 
@@ -116,7 +144,7 @@ extension Delegate {
             let key = reverse ? "\u{19}" : "\t"
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: reverse ? [.shift] : [],
                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                         context: nil, characters: key, charactersIgnoringModifiers: "\t",
+                                         context: nil, characters: key, charactersIgnoringModifiers: key,
                                          isARepeat: false, keyCode: 48)!
             window.sendEvent(event)
             guard let editor = target.currentEditor(), editor === window.firstResponder else {
@@ -136,7 +164,7 @@ extension Delegate {
         let visible = CGRect(x: 50, y: 0, width: 1550, height: 975)
         let space = SidebarSpace(screen: screen, visible: visible,
                                  sidebar: CGRect(x: 54, y: 8, width: 490, height: 959), primaryTop: 1000)
-        precondition(space.work.minY == 25 && space.left == 548)
+        precondition(space.work.minY == 25 && space.boundary == 548)
         precondition(space.adjusted(space.work) == CGRect(x: 548, y: 25, width: 1052, height: 975))
         precondition(space.adjusted(CGRect(x: 70, y: 45, width: 600, height: 460)) ==
                      CGRect(x: 548, y: 45, width: 600, height: 460))
@@ -146,6 +174,26 @@ extension Delegate {
                                   visible: visible.offsetBy(dx: -1600, dy: 100),
                                   sidebar: CGRect(x: -1546, y: 108, width: 360, height: 959), primaryTop: 1000)
         precondition(second.work.minY == -75 && second.adjusted(second.work)?.minX == -1182)
+        var settings = DockPreferences()
+        for side in DockSide.allCases {
+            settings.set(side, for: "primary")
+            precondition(settings.side("primary") == side && settings.side("external") == .left)
+            let frame = side.drawer(in: visible, size: 350, mini: false)
+            let area = SidebarSpace(screen: screen, visible: visible, sidebar: frame, primaryTop: 1000, side: side)
+            if side.horizontal {
+                precondition(frame.width == 245 && frame.height == 350)
+                precondition(area.adjusted(CGRect(x: visible.minX, y: 25, width: 320, height: 975)) == nil)
+            }
+            let shifted = area.adjusted(area.work)!
+            let expected = area.work.size
+            precondition(side.length(shifted.size) == side.length(expected) - 358)
+            precondition(area.adjusted(shifted) == nil)
+            precondition(!frame.intersects(CGRect(x: shifted.minX, y: 1000-shifted.maxY, width: shifted.width, height: shifted.height)))
+            let rail = side.rail(in: visible)
+            let peek = side.drawer(in: visible, size: 350, mini: true)
+            precondition(!rail.intersects(peek) && visible.contains(peek))
+            precondition(side.inward(side.hidden(350)) == -350)
+        }
         let shifted = space.adjusted(space.work)!
         let record = WindowRoom.Placement(original: space.work, applied: shifted)
         let moved = shifted.offsetBy(dx: -70, dy: 0)
@@ -157,10 +205,82 @@ extension Delegate {
         print("Dock, resize, manual positioning, restore and multiple display geometry passed")
     }
 
+    private func testRadar(_ team: Event, _ direct: Event, _ mention: Event) {
+        let model = Inbox()
+        let previous = model.prefs
+        let a = Forge(rawValue: "git.example.org-101")
+        let b = Forge(rawValue: "git.example.org-102")
+        let defaults = UserDefaults.standard
+        defer {
+            model.prefs = previous
+            for f in [a, b] {
+                for prefix in ["read.", "seen.", "done."] { defaults.removeObject(forKey: prefix + f.rawValue) }
+            }
+        }
+        model.prefs = RadarOptions()
+        defaults.set([team.id], forKey: "read." + a.rawValue)
+        func load(_ forge: Forge, _ list: [Event]) {
+            model.apply(Snapshot(account: forge.rawValue, login: forge.rawValue, error: "", updated: 0,
+                                 items: list, roster: []), from: forge)
+        }
+        load(a, [team])
+        load(b, [team])
+        precondition(model.pending == 2 && Set(model.items.map(\.id)).count == 2)
+        model.platform = a
+        let item = model.visibleItems[0]
+        precondition(!model.unread(item) && model.unread(model.snapshots[b]!.items[0]))
+        let now = Date()
+        model.deferEvent(item, to: now.addingTimeInterval(120))
+        precondition(Inbox().prefs.until[item.id] != nil && model.pending == 1 && model.pendingNotices(for: a).isEmpty)
+        load(a, [team, direct])
+        precondition(model.pending == 2 && model.visibleItems.count == 1)
+        load(a, [team])
+        model.tick(now.addingTimeInterval(121))
+        precondition(model.pending == 2 && model.prefs.until.isEmpty)
+        model.prefs.muted.insert(RadarOptions.key(a, item.repo))
+        precondition(model.pending == 1 && model.visibleItems.isEmpty && model.countPending(b) == 1)
+        model.prefs.muted.removeAll()
+        model.toggle(item)
+        precondition(model.pending == 1 && model.countPending(b) == 1)
+        let cold = Inbox()
+        cold.preparing = true
+        let bItem = model.snapshots[b]!.items[0]
+        cold.respond("done", id: bItem.id, members: bItem.requestIDs)
+        cold.preparing = false
+        cold.apply(Snapshot(account: b.rawValue, login: "bob", error: "", updated: 0, items: [team], roster: []), from: b)
+        precondition(cold.pending == 0)
+        cold.apply(Snapshot(account: b.rawValue, login: "bob", error: "", updated: 0, items: [team, direct], roster: []), from: b)
+        cold.respond("done", id: bItem.id, members: bItem.requestIDs)
+        precondition(cold.pending == 1)
+        model.prefs.order = 1
+        precondition(model.prefs.sorted([team, direct, mention], now: 50).map(\.id) == [mention.id, direct.id, team.id])
+        model.prefs.workHours = true
+        model.prefs.start = 21
+        model.prefs.end = 6
+        let cal = Calendar.current
+        precondition(model.prefs.quiet(cal.date(bySettingHour: 11, minute: 0, second: 0, of: now)!))
+        precondition(!model.prefs.quiet(cal.date(bySettingHour: 22, minute: 0, second: 0, of: now)!))
+        precondition(ReleaseCheck.newer("1.10.0", than: "1.9.9"))
+        for v in ["1.1.0", "1.0.9", "1.2.0-rc", "2.0.0/path", "v5"] {
+            precondition(!ReleaseCheck.newer(v, than: "1.1.0"))
+        }
+        print("Account isolation, old read IDs, snooze, mute, priority, work hours and stable updates passed")
+    }
+
     func runDrawerTest() {
         precondition(BrandIcon.app.isValid && BrandIcon.app.representations.count >= 5)
         precondition(status.button?.image?.isTemplate == true && BrandIcon.menu.size == NSSize(width: 20, height: 18))
+        mouseButtonDown = { false } // Keep real mouse activity independent of the simulated events.
+        inbox.docking = DockPreferences()
         testSidebarSpace()
+        let hotkey = SidebarShortcut()
+        hotkey.set("")
+        hotkey.start()
+        hotkey.set("⌃⌥P")
+        precondition(!hotkey.conflict)
+        hotkey.set("")
+        hotkey.stop()
+        print("Global shortcut registered and released")
         inbox.mini = false
         placeGrip()
         inbox.pinned = false
@@ -186,6 +306,20 @@ extension Delegate {
         pinModel.togglePin()
         precondition(pinModel.pinned && !pinModel.showingPinGuide && !pinModel.needsWindowAccess)
         pinModel.togglePin()
+        trusted = false
+        for edge in [DockSide.top, .bottom] {
+            pinModel.side = .left
+            pinModel.togglePin()
+            pinModel.side = .right
+            precondition(pinModel.canPin && pinModel.pinned)
+            pinModel.side = edge
+            precondition(!pinModel.canPin && !pinModel.pinned && !Inbox().pinned)
+            pinModel.togglePin()
+            precondition(!pinModel.pinned && !pinModel.needsWindowAccess && !pinModel.showingPinGuide)
+            pinModel.side = .right
+            precondition(pinModel.canPin && !pinModel.pinned)
+        }
+        print("Side-only pinning, automatic unpin and persisted state passed")
         print("Pin guidance, deferral, restore and grant passed")
         let lang = Bundle.main.preferredLocalizations.first!
         if let expected = ProcessInfo.processInfo.environment["EXPECTED_LANG"] {
@@ -242,9 +376,23 @@ extension Delegate {
         func load(_ events: [Event]) {
             model.apply(Snapshot(account: account, login: "alice", error: "", updated: 0, items: events, roster: [pr]))
         }
-        let first = event("first"), second = event("second")
+        var first = event("first")
+        let second = event("second")
+        first.card = CardInfo(avatar: nil, additions: 128, deletions: 36, changed_files: 8)
         load([])
         precondition(model.pending == 0 && model.roster.count == 1)
+        precondition(model.gripState == .idle)
+        load([first, second])
+        precondition(model.unread(first) && model.gripState == .mention)
+        model.markRead([first, second])
+        load([first, second])
+        precondition(!model.unread(first) && model.pending == 2 && model.gripState == .pending)
+        model.markRead([second], read: false)
+        precondition(model.unread(second) && !model.unread(first))
+        model.problems[.gitea] = "offline"
+        precondition(model.gripState == .error)
+        model.markRead([first], read: false)
+        precondition(ShortTime.compact(60) == "1" + tr("m") && ShortTime.compact(86400) == "1" + tr("d"))
         load([first, second, event("third"), event("fourth")])
         precondition(model.pendingNotices(for: .gitea).count == 4)
         load([first, second])
@@ -298,11 +446,17 @@ extension Delegate {
                   number: 1, time: time, excerpt: nil, answered: answered)
         }
         let team = invite("team", "Alpha", 10), direct = invite("direct", "alice", 20)
+        testRadar(team, direct, first)
         load([team])
         let teamNotice = model.pendingNotices(for: .gitea)[0]
         model.toggle(team)
         load([direct, team, invite("team2", "Beta", 15), first, second])
         let merged = model.items.first { $0.id == direct.id }!
+        precondition(model.unread(merged))
+        model.markRead([first])
+        precondition(model.gripState == .direct)
+        model.markRead([merged])
+        precondition(!model.unread(merged) && model.countPending(.gitea) == 2)
         precondition(merged.kinds == ["个人邀请", "团队邀请"] && merged.time == 20)
         precondition(merged.invitations.map(\.target) == ["alice", "Alpha", "Beta"])
         precondition(model.countPending(.gitea) == 2 && model.visibleItems.count == 4)
@@ -325,6 +479,7 @@ extension Delegate {
         precondition(model.pending == 2 && model.pendingNotices(for: .github).count == 1)
         precondition(model.pendingNotices(for: .github)[0].id != teamNotice.id)
         print("Merged requests, independent mentions, per-account notices and reopening passed")
+        for id in [account, gitHubAccount] { UserDefaults.standard.removeObject(forKey: "read." + id) }
         UserDefaults.standard.removeObject(forKey: "done." + gitHubAccount)
         UserDefaults.standard.removeObject(forKey: "done." + account)
         print("Queue priority, multiple events, handling and restoration passed")
@@ -369,8 +524,15 @@ extension Delegate {
                                  items: previews, roster: [review]))
             inbox.managing = false
         }
+        if ProcessInfo.processInfo.environment["BACK_PREVIEW"] != nil {
+            inbox.managing = true
+            inbox.names[.github] = "alice"
+            Forge.github.linked = true
+        }
         precondition(!expanded && grip.isVisible)
-        UserDefaults.standard.removeObject(forKey: "drawerWidth")
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("drawerWidth") || key.hasPrefix("drawerHeight") {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         precondition(preferredWidth == 245)
         stroke(0.35, 0.65)
         precondition(!expanded && !window.isVisible)
@@ -427,7 +589,50 @@ extension Delegate {
                 try! bitmap.representation(using: .png, properties: [:])!.write(
                     to: URL(fileURLWithPath: dir).appendingPathComponent(lang + suffix + ".png"))
             }
+            if let dir = ProcessInfo.processInfo.environment["SETTINGS_PREVIEW"] {
+                let prefs = NSHostingView(rootView: PreferencesView(inbox: self.inbox, shortcut: self.shortcut))
+                prefs.frame = NSRect(origin: .zero, size: prefs.fittingSize)
+                prefs.layoutSubtreeIfNeeded()
+                let bitmap = prefs.bitmapImageRepForCachingDisplay(in: prefs.bounds)!
+                prefs.cacheDisplay(in: prefs.bounds, to: bitmap)
+                try! bitmap.representation(using: .png, properties: [:])!.write(
+                    to: URL(fileURLWithPath: dir).appendingPathComponent(lang + "-settings.png"))
+            }
+            if ProcessInfo.processInfo.environment["KEY_PREVIEW"] != nil {
+                self.inbox.keys.send(125)
+                self.inbox.keys.send(49)
+                precondition(self.inbox.previewID != nil)
+                self.inbox.keys.send(49)
+                precondition(self.inbox.previewID == nil)
+                let pending = self.inbox.pending
+                self.inbox.keys.send(2)
+                precondition(self.inbox.pending == pending - 1)
+                print("Keyboard selection, preview and completion passed")
+            }
             preview("-wide")
+            if ProcessInfo.processInfo.environment["FOCUS_PREVIEW"] != nil {
+                func checkNativeRing() {
+                    if let control = self.window.firstResponder as? NSControl,
+                       control is NSButton || control is NSSegmentedControl {
+                        precondition(control.focusRingType == .none, "AppKit focus ring is still enabled")
+                    }
+                }
+                checkNativeRing()
+                for reverse in [false, false, false, false, true, true, true, true] {
+                    let key = reverse ? "\u{19}" : "\t"
+                    let tab = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                                               modifierFlags: reverse ? [.shift] : [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: self.window.windowNumber, context: nil,
+                                               characters: key, charactersIgnoringModifiers: key,
+                                               isARepeat: false, keyCode: 48)!
+                    self.window.sendEvent(tab)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+                    checkNativeRing()
+                    preview(reverse ? "-back" : "-next")
+                }
+            }
+            if ProcessInfo.processInfo.environment["FOCUS_PREVIEW"] != nil { print("Native focus ring checks passed") }
             let handle = self.resizeHandle
             func event(_ type: NSEvent.EventType, _ x: CGFloat, clicks: Int = 1) -> NSEvent {
                 NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 120), modifierFlags: [],
@@ -495,11 +700,123 @@ extension Delegate {
             precondition(!self.inbox.mini && !Inbox().mini && self.expanded && !self.rail.isVisible)
             precondition(self.window.frame.minX == origin && self.window.frame.width == ResizeHandle.defaultWidth)
             print("Compact mode, hover, queue shortcuts and previous width passed")
+            let visible = screen.visibleFrame
+            let center = CGPoint(x: visible.midX, y: visible.midY)
+            if !self.inbox.showAccounts {
+                self.surface.layoutSubtreeIfNeeded()
+                let start = CGPoint(x: 24, y: self.surface.bounds.height-26)
+                guard let header = self.surface.hitTest(start) as? DragHeader.HeaderView else {
+                    preconditionFailure("Owl must accept drag events")
+                }
+                let destination = self.window.convertPoint(fromScreen: CGPoint(x: visible.maxX-5, y: visible.midY))
+                func dragEvent(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                       windowNumber: self.window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                }
+                for allowed in [false, true] {
+                    self.inbox.docking.draggable = allowed
+                    header.mouseDown(with: dragEvent(.leftMouseDown, start))
+                    header.mouseDragged(with: dragEvent(.leftMouseDragged, destination))
+                    header.mouseUp(with: dragEvent(.leftMouseUp, destination))
+                    precondition(self.inbox.side == (allowed ? .right : .left))
+                }
+                self.dock(.left)
+                print("Header hit testing and drag lock passed")
+            }
+            self.dragDock(center, end: false)
+            self.dragDock(center, end: true)
+            precondition(self.inbox.side == .left)
+            for edge in [DockSide.right, .bottom, .top, .left] {
+                let grip = edge.grip(in: visible)
+                let point = CGPoint(x: grip.midX, y: grip.midY)
+                self.dragDock(point, end: false)
+                self.dragDock(point, end: true)
+                precondition(self.inbox.side == edge && DockPreferences.load().side(screen.radarID) == edge)
+                self.resizeDrawer(350)
+                precondition(self.window.frame == edge.drawer(in: visible, size: 350, mini: false))
+                precondition(self.resizeHandle.frame == edge.handle(in: self.window.frame.size))
+                preview("-" + edge.rawValue)
+                self.enterMini(on: screen)
+                precondition(self.rail.frame == edge.rail(in: visible, center: self.window.frame.midX))
+                self.show(focus: false, on: screen)
+                precondition(self.window.frame == edge.drawer(in: visible, size: 350, mini: true))
+                self.selectRail(.expand)
+                precondition(self.window.frame == edge.drawer(in: visible, size: 350, mini: false))
+                handle.mouseDown(with: event(.leftMouseDown, 5, clicks: 2))
+                if edge.horizontal {
+                    let before = self.window.frame
+                    precondition(before.width == 245 && before.height == (visible.height * 0.85).rounded())
+                    precondition(UserDefaults.standard.object(forKey: "drawerHeight." + screen.radarID) == nil)
+                    print("Adaptive height reset passed", edge.rawValue, before.height)
+                    self.inbox.grabPoint = CGPoint(x: 30, y: before.height-20)
+                    let dest = CGPoint(x: visible.minX+160, y: before.maxY-20)
+                    self.dragDock(dest, end: false)
+                    precondition(self.window.frame.minX == dest.x-30 && self.window.frame.minY == before.minY)
+                    self.dragDock(dest, end: true)
+                    self.inbox.grabPoint = nil
+                    let moved = self.window.frame
+                    let saved = DockPreferences.load().position(edge, screen.radarID)
+                    precondition(edge.drawer(in: visible, size: moved.height, mini: false, position: saved) == moved)
+                    self.resizePanel(310, fromLeft: false)
+                    precondition(self.window.frame.width == 310 && self.window.frame.minX == moved.minX)
+                    self.resizePanel(245, fromLeft: true)
+                    precondition(self.window.frame.maxX == moved.minX+310)
+                    self.enterMini(on: screen)
+                    precondition(abs(self.rail.frame.midX - self.window.frame.midX) < 1)
+                    self.selectRail(.expand)
+                    preview("-" + edge.rawValue + "-moved")
+                    print("Vertical panel, live movement, width, persistent position and aligned rail passed", edge.rawValue)
+                }
+            }
+            self.inbox.togglePin()
+            self.dock(.right)
+            precondition(self.inbox.pinned)
+            self.dock(.top)
+            precondition(!self.inbox.pinned && !self.inbox.canPin && !self.inbox.showingPinGuide && !self.inbox.needsWindowAccess)
+            self.dock(nil)
+            precondition(self.inbox.canPin && !self.inbox.pinned)
+            print("Four edges, cancelled drop, per-display defaults, resizing and compact rail passed")
             stroke(0.5, 0.25)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 guard !self.expanded, !self.window.isVisible, self.grip.isVisible else { print("Close failed"); exit(2) }
                 print("Drawer closed and grip restored")
-                SetupPageTests.run()
+                let handle = self.grip.contentView as! EdgeGrip
+                precondition(handle.trackingAreas.contains { $0.options.contains([.activeAlways, .mouseEnteredAndExited]) })
+                func crossing(_ type: NSEvent.EventType) -> NSEvent {
+                    NSEvent.enterExitEvent(with: type, location: NSPoint(x: 6, y: 32), modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: self.grip.windowNumber, context: nil,
+                                           eventNumber: 1, trackingNumber: 1, userData: nil)!
+                }
+                handle.waitForExit = true
+                handle.mouseEntered(with: crossing(.mouseEntered))
+                precondition(!self.expanded)
+                handle.mouseExited(with: crossing(.mouseExited))
+                handle.mouseEntered(with: crossing(.mouseEntered))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+                    precondition(self.previewing && self.expanded && !self.grip.isVisible && self.window.isVisible)
+                    precondition(!self.window.isKeyWindow)
+                    let outside = CGPoint(x: self.window.frame.maxX + 50, y: self.window.frame.midY)
+                    let inside = CGPoint(x: self.window.frame.midX, y: self.window.frame.midY)
+                    self.mouseButtonDown = { true }
+                    self.checkPreview(at: outside, now: 8)
+                    self.checkPreview(at: outside, now: 9)
+                    precondition(self.expanded)
+                    self.mouseButtonDown = { false }
+                    self.checkPreview(at: outside, now: 10)
+                    self.checkPreview(at: outside, now: 10.4)
+                    self.checkPreview(at: inside, now: 10.45)
+                    self.checkPreview(at: outside, now: 11)
+                    precondition(self.expanded)
+                    self.checkPreview(at: outside, now: 11.51)
+                    precondition(!self.previewing && !self.expanded)
+                    self.show()
+                    self.checkPreview(at: outside, now: 14)
+                    precondition(self.expanded && !self.previewing)
+                    print("Grip hover, exit delay, re-entry and explicit opening passed")
+                    self.hide()
+                    SetupPageTests.run()
+                }
             }
         }
     }

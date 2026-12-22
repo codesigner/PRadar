@@ -13,7 +13,7 @@ plutil -replace CFBundleIdentifier -string app.pradar.mac.DrawerTest "$app/Conte
 if [[ -n "${LOGIN_PREVIEW:-}" ]]; then
     plutil -replace GitHubClientID -string drawer-test "$app/Contents/Info.plist"
 fi
-swiftc -target arm64-apple-macos13.0 -D DRAWER_TEST main.swift Accounts.swift GiteaSetup.swift WindowRoom.swift Swipe.swift Trackpad.swift TestDrawer.swift -o "$app/Contents/MacOS/PRadar"
+swiftc -target arm64-apple-macos13.0 -D DRAWER_TEST main.swift Docking.swift Radar.swift Preferences.swift Accounts.swift GiteaSetup.swift WindowRoom.swift Swipe.swift Trackpad.swift TestDrawer.swift -o "$app/Contents/MacOS/PRadar"
 codesign -f -s - "$app"
 for lang in en zh-Hans zh-Hant; do
     EXPECTED_LANG="$lang" "$app/Contents/MacOS/PRadar" -AppleLanguages "($lang)"

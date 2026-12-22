@@ -55,7 +55,9 @@ if sys.argv[1] == "--online":
     issue = client.get("repos/gitify-app/gitify/issues/3800")
     result = github_feed.inspect(client.get, feed, issue, "pradar-test", {}, None)
     assert result["repo"] == "gitify-app/gitify" and result["number"] == 3800
-    print("Public PR read passed")
+    preview = feed.preview(client.get, "gitify-app/gitify", 3800, True)
+    assert "summary" in preview and "approvals" in preview
+    print("Public PR read and preview passed")
 PY
 codesign --verify --deep --strict "$app"
 echo "Relocated package passed"

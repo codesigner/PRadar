@@ -38,7 +38,7 @@ def inspect(get, feed, issue, me, teams, previous):
     entry = feed.roster_entry(pr, detail, me, teams, reviewed)
     record = feed.events(pr, timeline, notes, me, teams, bool(entry), previous, reviews=reviews)
     record.update(repo=repo, number=n, title=pr["title"], author=feed.login(pr),
-                  state=detail["state"], roster=entry)
+                  state=detail["state"], roster=entry, card=feed.card_info(issue, detail))
     return record
 
 
@@ -69,7 +69,7 @@ def sync(get, feed, me, old):
             failed.append(url)
     for url, issue in current.items():
         prev = prs.get(url)
-        signature = [2, issue["updated_at"], issue["state"], url in requested,
+        signature = [3, issue["updated_at"], issue["state"], url in requested,
                      url in mentioned, sorted(teams)]
         if prev and prev["signature"] == signature and url not in old.get("failed", []) and now - prev["checked"] < 1800:
             continue

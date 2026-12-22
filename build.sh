@@ -12,13 +12,14 @@ if [[ -n "${GITHUB_CLIENT_ID:-}" ]]; then
 fi
 cp Resources/*.svg "$app/Contents/Resources/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
-cp feed.py github_feed.py service.py "$app/Contents/Resources/"
+cp LICENSE feed.py github_feed.py service.py "$app/Contents/Resources/"
 ./bundle-runtime.sh "$app/Contents/Resources/Runtime"
 swift icon.swift "$staging/PRadar.iconset"
 iconutil -c icns "$staging/PRadar.iconset" -o "$app/Contents/Resources/PRadar.icns"
-swiftc -target arm64-apple-macos13.0 main.swift Accounts.swift GiteaSetup.swift WindowRoom.swift Swipe.swift Trackpad.swift -o "$app/Contents/MacOS/PRadar"
+swiftc -target arm64-apple-macos13.0 main.swift Docking.swift Radar.swift Preferences.swift Accounts.swift GiteaSetup.swift WindowRoom.swift Swipe.swift Trackpad.swift -o "$app/Contents/MacOS/PRadar"
 codesign --force --sign "${SIGNING_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 rm -rf build/PRadar.app
 mv "$app" build/PRadar.app
 ./package-dmg.sh
+./packaging/cask.sh
