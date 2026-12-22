@@ -5,43 +5,13 @@
 <p align="center"><strong>Never miss a review.</strong></p>
 <p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-**See which pull requests need your attention without leaving your editor.** PRadar brings GitHub and self-hosted Gitea into one Mac sidebar. The menu bar count tells you how many requests and mentions are waiting, even when the sidebar is closed.
+**Which PR needs you next?** PRadar brings review requests and @mentions from GitHub and self-hosted Gitea into one macOS sidebar. Check what changed, see whether CI passed and decide what can wait, all from your editor.
 
-<p align="center"><a href="#swipe-to-open-and-close">Two-finger swipe</a> · <a href="#pin-pradar-to-the-left">Pin to the left</a> · <a href="#get-started">Get started</a> · <a href="#what-needs-my-review">How reviews work</a> · <a href="#sidebar-controls">Sidebar controls</a> · <a href="#build-and-test">Build and test</a></p>
+[Download v1.1.0](https://github.com/codesigner/PRadar/releases/download/v1.1.0/PRadar-1.1.0-arm64.dmg) · [Install with Homebrew](#get-started) · [Two-finger swipe](#swipe-to-open-and-close) · [Pin the sidebar](#pin-the-sidebar) · [Build and test](#build-and-test)
 
-## Swipe to open and close
+![PRadar showing a GitHub mention and a Gitea review request beside a PR preview with passing CI and two approvals.](./docs/images/preview-en.png)
 
-Swipe right with two fingers **from the left edge of the trackpad** to open PRadar. Swipe left with two fingers to hide it when unpinned.
-
-![Two fingers start at the left edge of the trackpad and swipe right to open PRadar, then swipe left to close it.](./docs/images/workflow-en.gif)
-
-## Pin PRadar to the left
-
-Pinning is available on the left and right edges. Moving to the top or bottom automatically unpins the panel. Click the **pin** at the top of the sidebar. It turns blue, and PRadar stays visible while you work. Click it again to unpin.
-
-With **Accessibility** access, PRadar moves and resizes other windows to make room. Without it, the sidebar stays on top of them.
-
-![The pointer clicks the pin. PRadar stays on the left as the editor moves right. Clicking the pin again restores the editor’s position.](./docs/images/pin-en.gif)
-
-## What needs my review?
-
-You approved a PR yesterday. Today a teammate pushes a fix, tags you in a comment, and asks you to review again. **The new mention and request appear in Pending.** The push alone would not have added a task.
-
-| Look here | What you see | What to do |
-| --- | --- | --- |
-| **Pending** | Direct requests, team requests, repeat requests and @mentions, newest first | Click a title to open the PR or jump to the comment. |
-| **Review list** | Other open PRs that still list you or your team as reviewers, most recently updated first | Check these when you have time. Previously reviewed PRs show **Reviewed**. |
-
-Only pending events count toward the badge. Direct and team requests for the same PR share one card and one notification. Each @mention remains separate. A new invitation reopens a locally completed review. Once the last event is handled, the PR can return to the review list if you are still a reviewer.
-
-<details>
-<summary>What clears a request or mention?</summary>
-
-- Submitting a review, including a comment-only review, handles earlier requests. Approving also handles earlier mentions. A teammate’s approval leaves your mentions pending.
-- Opening a link or dismissing a notification leaves the event pending. **Mark done** and **Reopen** change your local inbox only.
-- Requests and the review list exclude drafts, work in progress and your own PRs. The review list combines individual and team assignments into one entry per PR. Mentions can also come from inline replies and review comments.
-
-</details>
+*PRadar [v1.1.0](https://github.com/codesigner/PRadar/releases/tag/v1.1.0) with sample data. Hover over a card in either queue to see the description, review decisions and available CI results.*
 
 ## Get started
 
@@ -61,11 +31,9 @@ Both installation methods use the same ad hoc signed app. It has no Apple notari
 
 ### First launch
 
-1. **Open PRadar** from Applications.
-2. **Connect an account.** For GitHub, copy the device code and confirm it in your browser. For Gitea, enter your HTTPS server and choose browser or password sign-in. Use **… → Accounts** to add another account, including one on the same server.
-3. **Open a pending event.** Click the owl in the menu bar or swipe in from the left. Use the filter menu beside the queues to narrow both lists by account or repository. Temporary filters leave notifications and the menu bar count unchanged.
-
-Open **Settings** from the gear at the bottom to enable notifications. If PRadar needs permission when you click the pin, choose **Open Accessibility Settings** and turn on **PRadar**. If it is missing, click **+** and select PRadar in Applications. Choose **Not Now** to keep the sidebar on top without moving windows. You can open settings from the sidebar later.
+1. Open PRadar from Applications. If you already use **gh** or **gt**, choose whether to connect the detected account.
+2. Otherwise, authorize **GitHub.com** with a device code in your browser, or enter your **Gitea** server and choose browser or password sign-in.
+3. Open **… → Accounts** to add more accounts, even on different servers. Their PRs appear together. Use the filter beside the queues to focus on one account or repository.
 
 <details>
 <summary>Sign-in options, private repositories and Gitea setup</summary>
@@ -84,7 +52,7 @@ Public repositories are the default. Enabling private repositories requests GitH
 
 ### Self-hosted Gitea
 
-Enter a trusted hostname such as `git.example.org`, optionally with a port. PRadar supports HTTPS servers hosted at the domain root. Sign out before changing servers.
+Enter a trusted hostname such as `git.example.org`, optionally with a port. PRadar supports HTTPS servers hosted at the domain root. To connect another server, open **… → Accounts**. Under **Add account**, select **Gitea → Change server**. Existing accounts stay connected.
 
 - Choose **Sign in with Gitea**. If the server publishes a PRadar registration, the browser opens for authorization. Otherwise, sign in to the temporary Gitea settings window. PRadar finds an existing public app or fills out a registration for you to review and submit. Authorization continues in your default browser. You may need to sign in there too.
 - **Password sign-in** accepts a Gitea username or verified email address and requires no OAuth client ID. With two-factor authentication, enter a six-digit code. Email sign-in also needs the next code because resolving your username and creating a token are separate authenticated requests. Each sign-in creates a read-only `PRadar-…` token through the [Gitea API](https://docs.gitea.com/development/api-usage/#generating-and-listing-api-tokens). Only the token is saved for sync. Revoke unused tokens in Gitea settings under Applications. If the server disables password authentication, use the browser or a personal token.
@@ -92,25 +60,47 @@ Enter a trusted hostname such as `git.example.org`, optionally with a port. PRad
 
 </details>
 
-## Sidebar controls
+## What needs my review?
 
-![The same pending event in a 368 pt sidebar, a 160 pt list and a 46 pt icon strip.](./docs/images/widths-en.png)
+You approved a PR yesterday. Today a teammate pushes a fix, tags you in a comment, and asks you to review again. **The new mention and request appear in Pending.** The push alone would not have added a task.
 
-- **Dock on any edge.** Drag the owl or blank header space toward a screen edge. Release when the translucent outline appears. Release in the middle to cancel. In **Settings → Sidebar**, choose an edge, lock dragging, remember positions per display or reset to the left. The two-finger gesture always starts on the left of the trackpad.
-- **Slide along the top or bottom.** All four edges use the same single-column list. Drag the header sideways to reposition the panel. The handle stays aligned with the panel when hidden. Drag either side to change the width, or the edge facing the desktop to change the height. Double-click a handle to restore the default width (245 pt) or height (85% of available height).
-- **Keep just the icons.** Drag farther toward the docked edge and release at the compact-mode prompt. Hover over the strip to peek without moving other windows. Move away to collapse it. The expand button restores the previous width.
-- **No trackpad?** Hover over the handle on the chosen screen edge to open PRadar without taking focus from your editor. You can also click the menu bar owl. Click outside to hide an unpinned sidebar, or press Esc when it has keyboard focus. Choose **Quit** to stop syncing.
-- **Hover or click.** Move away for half a second to dismiss a hover preview. Click the handle, use the menu bar or swipe to keep the sidebar open. The handle is gray when idle, blue for pending work, purple for unread direct or repeat requests, orange for unread mentions and red for sync errors.
-- **Read vs. done.** Opening a title or notification clears the blue dot. The task remains pending until handled. Right-click a card to change its read status. Find completed events and platform filters in the filter menu.
-- **Settings** (⌘,) lets you start PRadar at login, turn hover and trackpad gestures on or off, and change or disable the global shortcut (⌥R by default). If macOS asks for approval, open Login Items from Settings.
-- **Cards** show changes and file counts when available. Author images load from GitHub’s avatar host or your Gitea server. Turn them off in Settings.
+| Look here | What you see | What to do |
+| --- | --- | --- |
+| **Pending** | Direct requests, team requests, repeat requests and @mentions, newest first by default | Click a title to open the PR or jump to the comment. |
+| **Review list** | Other open, non-draft PRs that still list you or your team as reviewers, most recently updated first | Check these when you have time. Previously reviewed PRs show **Reviewed**. |
+
+Only pending events count toward the badge. Direct and team requests for the same PR share one card and one notification. Each @mention remains separate. A new invitation reopens a locally completed review. Once the last event is handled, the PR can return to the review list if you are still a reviewer.
 
 <details>
-<summary>Which windows move when I pin the sidebar?</summary>
+<summary>What clears a request or mention?</summary>
 
-PRadar remembers the dock position, size and pin state after a restart. With Accessibility enabled, it adjusts standard windows on the same display. If you drag a window yourself, PRadar leaves it where you put it until you unpin. Unpinning or quitting restores windows you have left unchanged. Full-screen windows, dialogs and apps with minimum size limits may still overlap. If windows stop moving after an ad hoc update, check PRadar’s Accessibility permission again.
+- Submitting a review, including a comment-only review, handles earlier requests. Approving also handles earlier mentions. A teammate’s approval leaves your mentions pending.
+- Opening a link or dismissing a notification leaves the event pending. **Mark done** and **Reopen** change your local inbox only.
+- Requests and the review list exclude drafts, work in progress and your own PRs. The review list combines individual and team assignments into one entry per PR. Mentions can also come from inline replies and review comments.
 
 </details>
+
+### Work through the queue
+
+Use **Sort → Smart priority** to start with mentions, then repeat requests, direct invitations and team invitations. Older events gain priority each day. You can also sort by time or repository.
+
+| Action | Shortcut or control |
+| --- | --- |
+| Preview a PR | Select with ↑ or ↓ and press **Space**, or hover for about ¾ of a second. Details stay in memory for two minutes. |
+| Open the PR or comment | **Return** clears the unread dot and leaves the event pending. Right-click to mark it unread again. |
+| Finish a pending event locally | Press **D**. This sends no review to the server. Undo with **Filters → Done → Reopen**. |
+| Come back later | Click the clock for 15 minutes, an hour, 3 PM if still ahead, 9 AM tomorrow or a custom time. Use **Filters → Snoozed → clock → Resume now** to bring it back early. |
+| Close the preview | Press **Esc**. With the preview closed, Esc hides an unpinned sidebar. |
+
+**What happens to the menu bar count?** Temporary filters leave the count and notifications unchanged. Snoozing removes that event from both until it returns. A fresh request on the same PR can still appear. To hide an entire repository from both queues, the count and notifications for one account, right-click a card and choose **Mute repository**. Undo in **Settings → Notifications → Muted repositories**.
+
+## Swipe to open and close
+
+Swipe right with two fingers **from the left edge of the trackpad** to open PRadar. Swipe left with two fingers to hide it when unpinned.
+
+![Two fingers start at the left edge of the trackpad and swipe right to open PRadar, then swipe left to close it.](./docs/images/workflow-en.gif)
+
+The gesture always starts on the left, whichever edge you dock on. The right edge stays available for macOS Notification Center. You can also press **⌥R**, click the menu bar owl or hover over the edge handle.
 
 <details>
 <summary>How edge gestures work</summary>
@@ -121,22 +111,52 @@ The right edge remains available for macOS Notification Center. PRadar uses the 
 
 </details>
 
-## Triage in 1.1.0
+## Pin the sidebar
 
-| To… | Try this |
-| --- | --- |
-| Check a PR without switching apps | Hover over the card or use ↑ ↓ and Space. The preview fetches the description, review decisions and available CI results on demand. Details stay in memory for two minutes. |
-| Clear the queue | Press Return to open a selection, D to mark it done or Esc to close the preview. Marking done only changes PRadar. |
-| Come back later | Click the clock. Pick a delay or time. Use **Filters → Snoozed** to resume early. A new request on the same PR can still appear. |
-| Prioritize a long list | Choose **Sort → Smart priority**. Mentions, repeat requests, direct invitations and team invitations start in that order. Older items gain priority each day. |
-| Silence a repository | Right-click a card and choose **Mute repository**. It disappears from both queues, counts and notifications for that account. Undo in **Settings → Notifications**. |
-| Use two displays | Choose **Settings → Sidebar → Display**. The sidebar follows the pointer until pinned or can stay on a specific display. Each display remembers its width. |
+Pinning is available on the left and right edges. Moving to the top or bottom automatically unpins the panel. Click the **pin** at the top of the sidebar. It turns blue, and PRadar stays visible while you work. Click it again to unpin.
 
-**Settings → About** checks the public GitHub release feed daily without using your connected accounts. Disable checks there or choose when to download a stable release. Installation is manual. For Homebrew installations, run `brew update` and then `brew upgrade --cask codesigner/tap/pradar`.
+With **Accessibility** access, PRadar moves and resizes other windows to make room. Without it, the sidebar stays on top of them.
 
-## Notifications and privacy
+If PRadar needs permission when you click the pin, choose **Open Accessibility Settings** and turn on **PRadar**. If it is missing, click **+** and select PRadar in Applications. Choose **Not Now** to keep the sidebar on top without moving windows. You can open settings from the sidebar later.
 
-The default sync interval is one minute. Choose 30 seconds, one, three or five minutes in General. Notifications support opening, deferring for an hour and marking done. Set work hours, mute weekends or pause for 30 or 60 minutes. The queue keeps syncing while alerts are paused. Expand the PRadar stack in macOS Notification Center to see individual pending events. Click a notification to open the PR or comment. The first sync is silent. Each subsequent sync can play a sound for at most one new event per account.
+![The pointer clicks the pin. PRadar stays on the left as the editor moves right. Clicking the pin again restores the editor’s position.](./docs/images/pin-en.gif)
+
+<details>
+<summary>Which windows move when I pin the sidebar?</summary>
+
+PRadar remembers the dock position, size and pin state after a restart. With Accessibility enabled, it adjusts standard windows on the same display. If you drag a window yourself, PRadar leaves it where you put it until you unpin. Unpinning or quitting restores windows you have left unchanged. Full-screen windows, dialogs and apps with minimum size limits may still overlap. If windows stop moving after an ad hoc update, check PRadar’s Accessibility permission again.
+
+</details>
+
+## Dock on any edge
+
+- **Dock on any edge.** Drag the owl or blank header space toward a screen edge. Release when the translucent outline appears. Release in the middle to cancel. In **Settings → Sidebar**, choose an edge, lock dragging, remember positions per display or reset to the left.
+- **Slide along the top or bottom.** All four edges use the same single-column list. Drag the header sideways to reposition the panel. The handle stays aligned with the panel when hidden. Drag either side to change the width, or the edge facing the desktop to change the height. Double-click a handle to restore the default width (245 pt) or height (85% of available height).
+- **Switch displays.** In **Settings → Sidebar → Display**, follow the pointer while unpinned, use the main display or choose a specific screen. PRadar remembers each display’s width.
+- **Collapse to a 46 pt icon strip.** Drag farther toward the docked edge and release at the compact-mode prompt. Hover over the strip to peek without moving other windows. Move away to collapse it. The expand button restores the previous width.
+
+![The same pending event in a 368 pt sidebar, a 160 pt list and a 46 pt icon strip.](./docs/images/widths-en.png)
+
+<details>
+<summary>Handle colors, keyboard shortcut and appearance</summary>
+
+- **No trackpad?** Hover over the handle on the chosen screen edge to open PRadar without taking focus from your editor. You can also click the menu bar owl. Click outside to hide an unpinned sidebar, or press Esc when it has keyboard focus. Choose **Quit** to stop syncing.
+- **Hover or click.** Move away for half a second to dismiss a hover preview. Click the handle, use the menu bar or swipe to keep the sidebar open. The handle is gray when idle, blue for pending work, purple for unread direct or repeat requests, orange for unread mentions and red for sync errors.
+- **Settings** (⌘,) lets you start PRadar at login, turn hover and trackpad gestures on or off, and change or disable the global shortcut (⌥R by default). If macOS asks for approval, open Login Items from Settings.
+- **Cards** show changes and file counts when available. Author images load from GitHub’s avatar host or your Gitea server. Turn them off in Settings.
+
+</details>
+
+## Notifications and updates
+
+- **Sync** · Open Settings with **⌘,** or the gear. In **General**, choose 30 seconds, 1 minute (default), 3 minutes or 5 minutes. Check the last sync and retry after an error.
+- **Notifications** · Expand PRadar in macOS Notification Center to open a PR or comment, snooze for an hour or mark an event done. The first sync is silent. Later syncs play at most one sound per account.
+- **Quiet hours** · Set work hours, mute weekends or pause alerts for 30 or 60 minutes. Sync continues in the background.
+- **Updates** · **Settings → About** checks public GitHub releases daily without using your connected accounts. Check manually, skip a version, ask again tomorrow or turn off automatic checks. You install updates yourself.
+
+For Homebrew installations, run `brew update` followed by `brew upgrade --cask codesigner/tap/pradar`. To uninstall, run `brew uninstall --cask codesigner/tap/pradar`. Local settings remain.
+
+## Privacy and local data
 
 **Notification previews can show private titles and comment excerpts.** Limit previews in System Settings → Notifications → PRadar. Keep Keychain protection enabled to encrypt saved sessions.
 
