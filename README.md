@@ -47,7 +47,21 @@ Only pending events count toward the badge. Direct and team requests for the sam
 
 **Apple silicon · macOS 13 or later** · The app includes Python and runs without Homebrew or a Git CLI.
 
-1. **Install PRadar.** Download the Apple silicon DMG from the [latest release](https://github.com/codesigner/PRadar/releases/latest) or [build from source](#build-and-test). Open the disk image, drag PRadar into Applications, then launch it from there. The default build is ad hoc signed and has no Apple notarization. macOS may block first launch.
+### Install
+
+**Homebrew** · Use the [PRadar tap](https://github.com/codesigner/homebrew-tap). If you installed the DMG manually, quit PRadar and move the existing app out of Applications first.
+
+```sh
+brew install --cask codesigner/tap/pradar
+```
+
+**Direct download** · Get the Apple silicon DMG from the [latest release](https://github.com/codesigner/PRadar/releases/latest). Open the disk image and drag PRadar into Applications. You can also [build from source](#build-and-test).
+
+Both installation methods use the same ad hoc signed app. It has no Apple notarization. macOS may block first launch.
+
+### First launch
+
+1. **Open PRadar** from Applications.
 2. **Connect an account.** For GitHub, copy the device code and confirm it in your browser. For Gitea, enter your HTTPS server and choose browser or password sign-in. Use **… → Accounts** to add another account, including one on the same server.
 3. **Open a pending event.** Click the owl in the menu bar or swipe in from the left. Use the filter menu beside the queues to narrow both lists by account or repository. Temporary filters leave notifications and the menu bar count unchanged.
 
@@ -118,7 +132,7 @@ The right edge remains available for macOS Notification Center. PRadar uses the 
 | Silence a repository | Right-click a card and choose **Mute repository**. It disappears from both queues, counts and notifications for that account. Undo in **Settings → Notifications**. |
 | Use two displays | Choose **Settings → Sidebar → Display**. The sidebar follows the pointer until pinned or can stay on a specific display. Each display remembers its width. |
 
-**Settings → About** checks the public GitHub release feed daily without using your connected accounts. Disable checks there or choose when to download a stable release. Installation is manual. See [packaging notes](CONTRIBUTING.md#packaging) for Homebrew tap preparation.
+**Settings → About** checks the public GitHub release feed daily without using your connected accounts. Disable checks there or choose when to download a stable release. Installation is manual. For Homebrew installations, run `brew update` and then `brew upgrade --cask codesigner/tap/pradar`.
 
 ## Notifications and privacy
 

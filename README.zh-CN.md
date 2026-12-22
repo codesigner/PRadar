@@ -47,7 +47,21 @@
 
 **Apple 芯片 · macOS 13 或更高版本**。应用已内置 Python，运行时无需安装 Homebrew、GitHub CLI 或 Gitea CLI。
 
-1. **安装 PRadar。** 从[最新版本](https://github.com/codesigner/PRadar/releases/latest)下载 Apple 芯片版 DMG，或[从源码构建](#构建与测试)。打开磁盘映像，将 PRadar 拖入「应用程序」文件夹，再从那里启动。默认构建采用临时签名，尚未经过 Apple 公证，macOS 可能会拦截首次启动。
+### 安装
+
+**Homebrew** · 通过 [PRadar 的 Tap](https://github.com/codesigner/homebrew-tap) 安装。如果之前用 DMG 手动安装过，请先退出 PRadar，并将原应用移出「应用程序」文件夹。
+
+```sh
+brew install --cask codesigner/tap/pradar
+```
+
+**直接下载** · 从[最新版本](https://github.com/codesigner/PRadar/releases/latest)下载 Apple 芯片版 DMG，打开磁盘映像，将 PRadar 拖入「应用程序」文件夹。也可以[从源码构建](#构建与测试)。
+
+两种安装方式使用同一个临时签名的应用，尚未经过 Apple 公证，macOS 可能会拦截首次启动。
+
+### 首次启动
+
+1. **打开 PRadar。** 从「应用程序」启动。
 2. **连接账号。** GitHub 用户复制设备码，在浏览器中确认授权。Gitea 用户输入 HTTPS 服务器域名，选择浏览器授权或密码登录。点击右上角「… → 账号」，可添加同一服务器的其他账号，也可连接不同的服务器或平台。
 3. **查看第一条待办。** 点击菜单栏猫头鹰，或从触控板左边缘双指右滑。在队列旁的菜单按账号或仓库筛选两个队列。临时筛选不会改变菜单栏计数和通知。
 
@@ -118,7 +132,7 @@ PRadar 会记住停靠位置、尺寸和固定状态，重启后仍然生效。�
 | 暂时不看某个仓库 | 右键卡片选择「静音此仓库」。当前账号下该仓库的 PR 会从两个队列、计数和通知中移除。在「设置 → 通知」恢复。 |
 | 使用多块显示器 | 在「设置 → 侧边栏 → 显示器」选择跟随鼠标、主屏或指定屏幕。固定后保留在所在屏，每块屏幕独立记宽度。 |
 
-「设置 → 关于」默认每天匿名查询 GitHub 公开发布页一次，可关闭自动检查、跳过版本或稍后提醒。更新由用户下载并安装。Homebrew Tap 的准备步骤见[打包说明](CONTRIBUTING.md#packaging)。
+「设置 → 关于」默认每天匿名查询 GitHub 公开发布页一次，可关闭自动检查、跳过版本或稍后提醒。更新由用户下载并安装。通过 Homebrew 安装的用户可依次执行 `brew update` 和 `brew upgrade --cask codesigner/tap/pradar` 升级。
 
 ## 通知与隐私
 
