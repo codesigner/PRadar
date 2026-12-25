@@ -443,7 +443,7 @@ final class Worker {
 
     func run(login: Bool, includePrivate: Bool, session: SessionCache.Session?, result: @escaping ([String:Any]) -> Void) throws {
         var config: [String:Any] = ["host": forge.host, "client_id": suppliedClientID ?? forge.clientID,
-                                    "login": login, "private": includePrivate]
+                                    "login": login, "private": includePrivate, "progress": true]
         if let cliUser { config["cli_user"] = cliUser }
         if let credentials {
             self.credentials = nil

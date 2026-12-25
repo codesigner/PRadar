@@ -1,13 +1,15 @@
 <p align="center">
   <img src="./docs/images/pradar.png" width="112" alt="PRadar owl with a Git branch and an approval checkmark">
 </p>
-<h1 align="center">PRadar for macOS</h1>
+<h1 align="center">PRadar</h1>
 <p align="center"><strong>Never miss a review.</strong></p>
 <p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-**Which PR needs you next?** PRadar brings review requests and @mentions from GitHub and self-hosted Gitea into one macOS sidebar. Check what changed, see whether CI passed and decide what can wait, all from your editor.
+**Which PR needs you next?** PRadar brings review requests and @mentions from GitHub and self-hosted Gitea into one desktop sidebar. Check what changed, see whether CI passed and decide what can wait, all from your editor.
 
-[Download v1.1.0](https://github.com/codesigner/PRadar/releases/download/v1.1.0/PRadar-1.1.0-arm64.dmg) · [Install with Homebrew](#get-started) · [Two-finger swipe](#swipe-to-open-and-close) · [Pin the sidebar](#pin-the-sidebar) · [Build and test](#build-and-test)
+**v1.2.0** adds Windows x64 support. Both macOS and Windows now show sync progress and retry timed-out reads up to twice.
+
+[Releases](https://github.com/codesigner/PRadar/releases) · [Get started](#get-started) · [Windows guide](windows/README.md) · [Build and test](#build-and-test)
 
 ![PRadar showing a GitHub mention and a Gitea review request beside a PR preview with passing CI and two approvals.](./docs/images/preview-en.png)
 
@@ -15,9 +17,15 @@
 
 ## Get started
 
-**Apple silicon · macOS 13 or later** · The app includes Python and runs without Homebrew or a Git CLI.
+### Windows
 
-### Install
+Requires Windows 10 x64 (build 19041 or later) or Windows 11 x64. Choose a [release with Windows assets](https://github.com/codesigner/PRadar/releases) or [build from source](#build-and-test) if the binaries are not yet available. Run `PRadar-1.2.0-win-x64-Setup.exe` or extract the entire portable ZIP and launch `PRadar.exe`. Both include .NET and Python. The installer is unsigned.
+
+Press `Alt+R` to toggle the sidebar, `Ctrl+R` to refresh and `Ctrl+,` for settings. After sign-in, an unpinned sidebar starts collapsed. You can also open it from the system tray or screen edge. See the [Windows guide](windows/README.md) for docking, shortcuts and diagnostics.
+
+### macOS
+
+**Apple silicon · macOS 13 or later** · The app includes Python and runs without Homebrew or a Git CLI.
 
 **Homebrew** · Use the [PRadar tap](https://github.com/codesigner/homebrew-tap). If you installed the DMG manually, quit PRadar and move the existing app out of Applications first.
 
@@ -31,7 +39,7 @@ Both installation methods use the same ad hoc signed app. It has no Apple notari
 
 ### First launch
 
-1. Open PRadar from Applications. If you already use **gh** or **gt**, choose whether to connect the detected account.
+1. Open PRadar. If you already use **gh** or **gt**, choose whether to connect the detected account.
 2. Otherwise, authorize **GitHub.com** with a device code in your browser, or enter your **Gitea** server and choose browser or password sign-in.
 3. Open **… → Accounts** to add more accounts, even on different servers. Their PRs appear together. Use the filter beside the queues to focus on one account or repository.
 
@@ -64,6 +72,8 @@ Enter a trusted hostname such as `git.example.org`, optionally with a port. PRad
 
 You approved a PR yesterday. Today a teammate pushes a fix, tags you in a comment, and asks you to review again. **The new mention and request appear in Pending.** The push alone would not have added a task.
 
+On macOS and Windows, the first sync shows the current stage. When PRadar checks individual PRs, the count and percentage show how many it has checked. Saving follows this step. Later syncs keep existing cards visible and show progress in the footer. Timed-out sync reads get two retries with a visible retry indicator. Failed PRs are checked again on the next sync. Windows sync logs and macOS unified logs (subsystem app.pradar.mac, category sync) include PR numbers, operation names, page numbers and attempt numbers for failed reads.
+
 | Look here | What you see | What to do |
 | --- | --- | --- |
 | **Pending** | Direct requests, team requests, repeat requests and @mentions, newest first by default | Click a title to open the PR or jump to the comment. |
@@ -95,6 +105,8 @@ Use **Sort → Smart priority** to start with mentions, then repeat requests, di
 **What happens to the menu bar count?** Temporary filters leave the count and notifications unchanged. Snoozing removes that event from both until it returns. A fresh request on the same PR can still appear. To hide an entire repository from both queues, the count and notifications for one account, right-click a card and choose **Mute repository**. Undo in **Settings → Notifications → Muted repositories**.
 
 ## Swipe to open and close
+
+The gesture, pinning and system settings instructions below describe macOS. On Windows, touchpad support depends on the driver. See the [Windows guide](windows/README.md) for shortcuts, window placement and tray controls.
 
 Swipe right with two fingers **from the left edge of the trackpad** to open PRadar. Swipe left with two fingers to hide it when unpinned.
 
@@ -158,7 +170,9 @@ For Homebrew installations, run `brew update` followed by `brew upgrade --cask c
 
 ## Privacy and local data
 
-**Notification previews can show private titles and comment excerpts.** Limit previews in System Settings → Notifications → PRadar. Keep Keychain protection enabled to encrypt saved sessions.
+**Notification previews can show private titles and comment excerpts.** On macOS, limit previews in System Settings → Notifications → PRadar. Keep Keychain protection enabled to encrypt saved sessions.
+
+Windows protects saved credentials with the current user’s DPAPI. Accounts, caches, settings and diagnostic logs remain in `%LOCALAPPDATA%\PRadar` after uninstalling.
 
 <details>
 <summary>What gets synced?</summary>
@@ -189,6 +203,10 @@ PRadar separates caches and handling history by server and account ID. It stores
 
 ## Build and test
 
+**Windows** · Install the .NET 10 SDK and run `./windows/build.ps1` from the repository root in PowerShell 7. The script runs the shared tests, account and window checks, and UI tests in three languages. It produces a portable directory and installer. See [Windows build instructions](windows/README.md#build-and-verify).
+
+### Build for macOS
+
 Install Xcode Command Line Tools on an Apple silicon Mac, then run these commands from the repository root. The first two build the app and open the output folder. Double-click the PRadar disk image there to install.
 
 ```sh
@@ -202,7 +220,7 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.1.0-arm64.dmg`.
+The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.2.0-arm64.dmg`.
 
 `./package-dmg.sh` can repackage the built app. It uses the bundled interpreter and two checksum-pinned build tools, `ds_store` and `mac_alias`, to position Finder icons and the background. These tools stay in the build cache.
 

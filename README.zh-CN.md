@@ -1,13 +1,15 @@
 <p align="center">
   <img src="./docs/images/pradar.png" width="112" alt="PRadar 猫头鹰，左眼是 Git 分支，右眼是评审对勾">
 </p>
-<h1 align="center">PRadar for macOS</h1>
+<h1 align="center">PRadar</h1>
 <p align="center"><strong>Never miss a review.</strong></p>
 <p align="center"><a href="./README.md">English</a> · <strong>简体中文</strong></p>
 
-**下一个该看哪个 PR？** PRadar 把 GitHub 和自托管 Gitea 的评审邀请与 @ 提及汇总到 Mac 侧栏。写代码时就能查看改动规模、CI 结果和评审结果，决定先看哪一条、哪一条留到下午。
+**下一个该看哪个 PR？** PRadar 把 GitHub 和自托管 Gitea 的评审邀请与 @ 提及汇总到桌面侧栏。写代码时就能查看改动规模、CI 结果和评审结果，决定先看哪一条、哪一条留到下午。
 
-[下载 v1.1.0](https://github.com/codesigner/PRadar/releases/download/v1.1.0/PRadar-1.1.0-arm64.dmg) · [通过 Homebrew 安装](#快速开始) · [双指滑动](#双指滑动展开和收起) · [固定侧栏](#固定侧栏) · [构建与测试](#构建与测试)
+**v1.2.0** 新增 Windows x64 版。Mac 和 Windows 现在都会显示同步进度，读取请求超时时会自动重试两次。
+
+[查看已发布版本](https://github.com/codesigner/PRadar/releases) · [快速开始](#快速开始) · [Windows 使用指南](windows/README.md) · [构建与测试](#构建与测试)
 
 ![PRadar 同时显示 GitHub 提及和 Gitea 评审请求，右侧预览显示 CI 通过、两人批准。](./docs/images/preview-zh-Hans.png)
 
@@ -15,9 +17,15 @@
 
 ## 快速开始
 
-**Apple 芯片 · macOS 13 或更高版本**。应用已内置 Python，运行时无需安装 Homebrew、GitHub CLI 或 Gitea CLI。
+### Windows
 
-### 安装
+支持 Windows 10 x64（内部版本 19041 及以上）和 Windows 11 x64。在[发布页](https://github.com/codesigner/PRadar/releases)选择带有 Windows 附件的版本。如果还没有对应安装包，可以[从源码构建](#构建与测试)。运行 `PRadar-1.2.0-win-x64-Setup.exe`，或将便携包完整解压后启动 `PRadar.exe`。两种方式都内置 .NET 和 Python。安装包尚未签名。
+
+按 `Alt+R` 展开或收起侧栏，按 `Ctrl+R` 刷新，按 `Ctrl+,` 打开设置。登录后再次启动时，未固定的侧栏默认收起，也可从托盘或屏幕边缘打开。详见 [Windows 安装、快捷键与诊断](windows/README.md)。
+
+### macOS
+
+**Apple 芯片 · macOS 13 或更高版本**。应用已内置 Python，运行时无需安装 Homebrew、GitHub CLI 或 Gitea CLI。
 
 **Homebrew** · 通过 [PRadar 的 Tap](https://github.com/codesigner/homebrew-tap) 安装。如果之前用 DMG 手动安装过，请先退出 PRadar，并将原应用移出「应用程序」文件夹。
 
@@ -31,7 +39,7 @@ brew install --cask codesigner/tap/pradar
 
 ### 首次启动
 
-1. 从「应用程序」打开 PRadar。如果本机的 **gh** 或 **gt** 已登录，可直接选择连接已检测到的账号，也可以跳过。
+1. 打开 PRadar。如果本机的 **gh** 或 **gt** 已登录，可直接选择连接已检测到的账号，也可以跳过。
 2. 使用 **GitHub.com** 时，在浏览器中输入设备码并确认授权。使用 **Gitea** 时，输入服务器域名，选择浏览器授权或密码登录。
 3. 在「… → 账号」继续添加账号，可同时连接多个平台和服务器。所有账号的 PR 汇总在一起，点击队列旁的筛选按钮就能单独查看某个账号或仓库。
 
@@ -64,19 +72,21 @@ PRadar 通过命令行工具发起只读请求，使用该账号已有的访问�
 
 昨天你已经批准了一个 PR。今天同事推了修复，在评论里 @ 你，又点了一次请求评审。**这条提及和这次邀请都会出现在「待处理」里。** 如果同事只推了代码，PRadar 不会因此新增待办。
 
+Mac 和 Windows 首次同步时都会显示当前阶段。逐条核对 PR 时，进度条显示已核对数量和百分比，核对完成后再保存结果。后续刷新会保留已有卡片，在底部显示进度。同步读取请求超时时会自动重试两次，界面显示「正在重试」。若仍失败，下一轮同步会再次检查。Windows 本机同步日志和 Mac 统一日志（子系统 app.pradar.mac，类别 sync）会记录失败请求的 PR 编号、接口类型、页码和尝试次数。
+
 | 去哪里看 | 里面有什么 | 怎么处理 |
 | --- | --- | --- |
 | **待处理** | 个人邀请、团队邀请、重新评审请求和 @ 提及，默认按时间倒序显示 | 点击标题，直接打开 PR 或跳到对应评论。 |
-| **评审名单** | 你或团队仍在评审名单中、当前没有待办的非草稿开放 PR，按最近更新时间排序 | 有空时再看。你评审过的 PR 会标记为「已评审」。 |
+| **评审清单** | 你或团队仍担任评审人、当前没有待办的非草稿开放 PR，按最近更新时间排序 | 有空时再看。你评审过的 PR 会标记为「已评审」。 |
 
-菜单栏只统计待处理事件。同一 PR 的个人和团队邀请合并为一条待办和一条通知。每条 @ 提及单独计数。标记完成后收到新邀请，PR 会重新进入待处理。最后一条处理完后，如果你仍在评审名单里，这个 PR 就会回到第二个队列。
+菜单栏只统计待处理事件。同一 PR 的个人和团队邀请合并为一条待办和一条通知。每条 @ 提及单独计数。标记完成后收到新邀请，PR 会重新进入待处理。最后一条处理完后，如果你仍是评审人，这个 PR 就会回到第二个队列。
 
 <details>
 <summary>什么时候算已处理？</summary>
 
 - 提交评审（包括仅评论的评审）会处理之前的评审邀请。批准 PR 还会处理之前对你的提及。其他人的批准不会清掉你的提及。
 - 打开链接、清除系统通知都不会清掉待办。「标为已处理」和「恢复待办」只改变本机记录。
-- 评审邀请和评审名单会排除草稿、WIP 和你自己创建的 PR。个人和团队同时在名单里时，同一个 PR 只列一次。行内回复和评审正文里的 @ 提及也会进入当前事件。
+- 评审邀请和评审清单会排除草稿、WIP 和你自己创建的 PR。个人和团队同时在名单里时，同一个 PR 只列一次。行内回复和评审正文里的 @ 提及也会进入当前事件。
 
 </details>
 
@@ -95,6 +105,8 @@ PRadar 通过命令行工具发起只读请求，使用该账号已有的访问�
 **菜单栏数字怎么算？** 临时筛选不影响计数和通知。「稍后处理」会暂时移除这条待办的计数和提醒，同一 PR 收到的新邀请仍可出现。右键选择「静音此仓库」，该账号下这个仓库的内容会从两个队列、计数和通知中移除。可在「设置 → 通知 → 已静音的仓库」中恢复。
 
 ## 双指滑动，展开和收起
+
+以下手势、固定侧栏和系统设置说明以 macOS 为例。Windows 的触控板支持取决于驱动，快捷键、窗口让位和托盘操作见 [Windows 使用指南](windows/README.md#使用)。
 
 两根手指从**触控板左边缘向右滑**，展开 PRadar。未固定时，双指向左滑即可收起。
 
@@ -158,12 +170,14 @@ PRadar 会记住停靠位置、尺寸和固定状态，重启后仍然生效。�
 
 ## 隐私与本地数据
 
-**通知预览可能包含私有仓库的标题和评论摘录。** 可在「系统设置 → 通知 → PRadar」限制预览。建议保留钥匙串保护，让本地登录凭据保持加密。
+**通知预览可能包含私有仓库的标题和评论摘录。** 在 macOS 上，可在「系统设置 → 通知 → PRadar」限制预览。建议保留钥匙串保护，让本地登录凭据保持加密。
+
+Windows 使用当前用户的 DPAPI 保护登录凭据。账号、缓存、设置和诊断日志保存在 `%LOCALAPPDATA%\PRadar`，卸载后仍会保留。
 
 <details>
 <summary>同步范围和限制</summary>
 
-首次同步从开放 PR 开始，后续也会检查最近更新的已关闭 PR 中的提及。对于 Gitea，PRadar 合并评审请求、已评审和提及三类搜索结果，再根据 PR 详情核对评审名单，并读取已追踪 PR 的行内回复。邀请以时间线记录为准。所有搜索都未返回的 PR，以及两轮查询之间已撤销的事件，仍可能遗漏。事件视图的「全部」只显示仍在追踪的事件。
+首次同步从开放 PR 开始，后续也会检查最近更新的已关闭 PR 中的提及。对于 Gitea，PRadar 合并评审请求、已评审和提及三类搜索结果，再根据 PR 详情核对评审人，并读取已追踪 PR 的行内回复。邀请以时间线记录为准。所有搜索都未返回的 PR，以及两轮查询之间已撤销的事件，仍可能遗漏。事件视图的「全部」只显示仍在追踪的事件。
 
 </details>
 
@@ -189,6 +203,10 @@ PRadar 默认使用 AES-256-GCM 加密 GitHub 和 Gitea 的会话，macOS 钥匙
 
 ## 构建与测试
 
+**Windows** · 安装 .NET 10 SDK，在 PowerShell 7 中从仓库根目录运行 `./windows/build.ps1`。脚本会运行共享测试、账号和窗口测试以及三种语言的界面测试，生成便携目录和安装包。详见 [Windows 构建说明](windows/README.md#build-and-verify)。
+
+### 构建 macOS 版
+
 在 Apple 芯片 Mac 上安装 Xcode 命令行工具，在仓库根目录运行以下命令。前两条命令会构建应用并打开输出文件夹。双击其中的 PRadar 磁盘映像开始安装。
 
 ```sh
@@ -202,7 +220,7 @@ swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
-首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.1.0-arm64.dmg`。
+首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.2.0-arm64.dmg`。
 
 可运行 `./package-dmg.sh` 重新打包已构建的应用。脚本用内置解释器和经过校验的 `ds_store`、`mac_alias` 设置 Finder 图标位置和安装背景。这两个工具仅保存在构建缓存中。
 

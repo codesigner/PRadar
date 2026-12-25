@@ -1,5 +1,7 @@
 """Read Gitea and GitHub via HTTPS or their CLIs. Only derived events and sync metadata are stored."""
 import json
+import os
+import hashlib
 import re
 import sys
 import service
@@ -12,12 +14,16 @@ from pathlib import Path
 
 WIP = re.compile(r"^\s*(?:WIP:|\[WIP\]|\(WIP\)|Draft:)", re.I)
 
-CACHE = Path.home() / "Library/Application Support/PRadar"
+CACHE = (Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "PRadar/Cache"
+         if os.name == "nt" else Path.home() / "Library/Application Support/PRadar")
 
 
 def account_path(user, host):
     service.api_root(host)
-    return CACHE / f"{host}-{int(user['id'])}.json"
+    account = f"{host}-{int(user['id'])}"
+    # A server may have a port or a reserved Windows filename.
+    name = hashlib.sha256(account.encode()).hexdigest() if os.name == "nt" else account
+    return CACHE / f"{name}.json"
 
 
 def api(path, *, account=None, **params):
@@ -205,30 +211,62 @@ def inspect_pr(get, pr, me, teams, requested, mentioned, previous):
     return record
 
 
-def sync(me, old):
+def report(progress, stage, done, total):
+    if progress is not None:
+        # Never include a URL, account, query or PR content in a progress frame.
+        progress({"progress": stage, "done": done, "total": total})
+
+
+def step(progress, stage, call, *, index=0, total=1):
+    if index == 0:
+        report(progress, stage, 0, total)
+    result = call()
+    report(progress, stage, index + 1, total)
+    return result
+
+
+def detail_batches(prs, current, progress):
+    """Count each distinct PR once, including cache hits and failed attempts."""
+    stale = [(url, prev) for url, prev in prs.items()
+             if url not in current and (prev["state"] == "open" or "approved_at" not in prev)]
+    total = len(stale) + len(current)
+    report(progress, "details", 0, total)
+
+    def walk(batch, offset):
+        for done, pair in enumerate(batch, offset + 1):
+            yield pair
+            # The caller's continue (cached, no longer relevant, or failed)
+            # also resumes the generator here and completes this item.
+            report(progress, "details", done, total)
+
+    return walk(stale, 0), walk(current.items(), len(stale))
+
+
+def sync(me, old, progress=None):
     get = partial(api, account=me)
     now = int(time.time())
-    teams = {t["id"]: t["name"] for t in get("user/teams", page=1)}
+    teams = {t["id"]: t["name"] for t in step(progress, "teams", lambda: get("user/teams", page=1))}
 
     def search(**params):
         return {
             p["html_url"]: p for p in get("repos/issues/search", type="pulls", **params)
         }
 
-    requested = search(state="open", review_requested="true")
+    requested = step(progress, "requested", lambda: search(state="open", review_requested="true"))
     # Submitted reviews can stay on the roster after a dismissed approval,
     # even when the PR no longer appears in review_requested.
-    reviewed = search(state="open", reviewed="true")
-    mentioned = search(state="open", mentioned="true")
+    reviewed = step(progress, "reviewed", lambda: search(state="open", reviewed="true"))
+    mentioned = step(progress, "mentions", lambda: search(state="open", mentioned="true"),
+                     total=2 if old.get("synced") else 1)
     if old.get("synced"):
         since = datetime.fromtimestamp(old["synced"] - 120, timezone.utc).isoformat()
-        mentioned.update(search(state="closed", mentioned="true", since=since))
+        mentioned.update(step(progress, "mentions", lambda: search(state="closed", mentioned="true", since=since),
+                              index=1, total=2))
     prs = old.get("prs", {}).copy()
     current = {**reviewed, **requested, **mentioned}
     failed = []
-    for url, prev in list(prs.items()):
-        if url in current or (prev["state"] != "open" and "approved_at" in prev):
-            continue
+    stale, active = detail_batches(prs, current, progress)
+    for url, prev in stale:
         try:
             if prev["state"] == "open":
                 pr = get(f'repos/{prev["repo"]}/issues/{prev["number"]}')
@@ -238,7 +276,7 @@ def sync(me, old):
             prs[url] = close_record(get, prev, me)
         except (RuntimeError, OSError):
             failed.append(url)
-    for url, pr in current.items():
+    for url, pr in active:
         prev = prs.get(url)
         signature = [
             9,
@@ -286,36 +324,77 @@ def save(path, data):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")
     temp.touch(mode=0o600)
-    temp.write_text(json.dumps(data, ensure_ascii=False))
+    temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     temp.replace(path)
 
 
 def read(path):
-    return json.loads(path.read_text()) if path.exists() else {}
+    # Path.exists() can mask access errors, which must not look like first sync.
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
 
 
-def snapshot(user=None, *, host):
+LEGACY_FAILURES = {
+    "cli", "credentials", "otp", "scope", "password_endpoint", "password_redirect",
+    "password_disabled", "token", "client", "discovery", "access", "rate", "incomplete",
+}
+DETAILED_FAILURES = LEGACY_FAILURES | {
+    "auth", "network", "server", "cli_missing", "cli_identity", "cli_timeout", "cli_launch",
+    "cli_failed", "cli_auth", "timeout", "tls", "dns", "connection", "server_error",
+    "invalid_response", "not_found", "cache", "request", "unexpected",
+}
+
+
+def failure_code(exc, detailed):
+    if detailed:
+        code = service.classify(exc)
+        return code if code in DETAILED_FAILURES else "unexpected"
+    if isinstance(exc, PermissionError):
+        return "auth"
+    return str(exc) if isinstance(exc, RuntimeError) and str(exc) in LEGACY_FAILURES else "network"
+
+
+def snapshot(user=None, *, host, progress=None):
     user = user or api("user")
     path = account_path(user, host)
-    old = read(path)
+    try:
+        old = read(path)
+        if progress is not None and (not isinstance(old, dict) or not isinstance(old.get("prs", {}), dict)
+                                     or not isinstance(old.get("failed", []), list)
+                                     or not isinstance(old.get("synced", 0), (int, float))):
+            raise RuntimeError("cache")
+    except (OSError, ValueError):
+        if progress is not None:
+            raise RuntimeError("cache") from None
+        raise
     error = ""
     failed_count = 0
     try:
         if host == service.GITHUB:
-            data = github_feed.sync(client.get, sys.modules[__name__], user["login"], old)
+            data = github_feed.sync(client.get, sys.modules[__name__], user["login"], old, progress)
         else:
-            data = sync(user["login"], old)
+            data = sync(user["login"], old, progress)
         # gh can switch active accounts between subprocesses. Discard a mixed sync.
         if host == service.GITHUB and client.cli_user and client.get("user")["id"] != user["id"]:
-            raise RuntimeError("cli")
-        save(path, data)
+            raise RuntimeError("cli_identity" if progress is not None else "cli")
         if data["failed"]:
             failed_count = len(data["failed"])
             error = "partial"
+        try:
+            step(progress, "saving", lambda: save(path, data))
+        except (OSError, ValueError):
+            if progress is None:
+                raise
+            # Keep the newly fetched rows available to the desktop for this session.
+            error = "cache"
     except (RuntimeError, OSError, ValueError) as exc:
         data = old
-        error = str(exc) if isinstance(exc, RuntimeError) else "network"
-    return dict(account=path.stem, login=user["login"], error=error,
+        failed_count = 0
+        error = failure_code(exc, True) if progress is not None else (
+            str(exc) if isinstance(exc, RuntimeError) else "network")
+    return dict(account=f"{host}-{int(user['id'])}", login=user["login"], error=error,
                 updated=data.get("synced", 0), roster=roster_rows(data),
                 failedCount=failed_count,
                 items=[dict(e, id=f'{p["repo"]}#{p["number"]}/{e["id"]}',
@@ -375,17 +454,47 @@ def send(message):
     print(json.dumps(message), flush=True)
 
 
+class SyncReporter:
+    def __init__(self, emit):
+        self.emit = emit
+        self.stage = {"progress": "account", "done": 0, "total": 0}
+        self.detail_error = None
+
+    def __call__(self, frame):
+        if "retry" in frame:
+            if frame["retry"]:
+                report(self.emit, "retrying", frame["retry"], 2)
+            else:
+                self.emit(self.stage)
+            return
+        if "progress" in frame:
+            self.stage = frame
+        if (self.stage["progress"] == "details" and frame.get("pr")
+                and frame.get("retrying") is False):
+            self.detail_error = frame["diagnostic"]
+        self.emit(frame)
+
+
 def next_code():
-    import select
     send({"next_otp": True})
-    if not select.select([sys.stdin], [], [], 120)[0]:
-        raise RuntimeError("otp")
+    # select() only handles sockets on Windows. The desktop client enforces
+    # the same two-minute deadline on its redirected pipe there.
+    if os.name != "nt":
+        import select
+        if not select.select([sys.stdin], [], [], 120)[0]:
+            raise RuntimeError("otp")
     return sys.stdin.readline(16).strip()
 
 
 if __name__ == "__main__":
+    detailed = False
     try:
         config = json.loads(sys.stdin.readline())
+        detailed = config.get("progress") is True
+        if detailed:
+            service.detailed = True
+            reporter = SyncReporter(send)
+            service.diagnose = reporter
         if "discover" in config:
             send({"accounts": service.discover(config["discover"])})
             sys.exit(0)
@@ -394,17 +503,16 @@ if __name__ == "__main__":
             reader = service.Client(auth["host"], auth.get("access_token"), auth.get("personal", False),
                                     cli_user=auth.get("cli_user"))
             if reader.cli_user and reader.get("user")["id"] != auth["uid"]:
-                raise RuntimeError("cli")
+                raise service.cli_failure("cli_identity")
             result = preview(reader.get, config["preview"], config["number"], reader.host == service.GITHUB)
             if reader.cli_user and reader.get("user")["id"] != auth["uid"]:
-                raise RuntimeError("cli")
+                raise service.cli_failure("cli_identity")
             send(result)
             sys.exit(0)
         client, identity = service.authorize(config, send, next_code)
-        send({"snapshot": snapshot(identity, host=client.host)})
-    except PermissionError:
-        send({"failure": "auth"})
-    except RuntimeError as exc:
-        send({"failure": str(exc) if str(exc) in ("cli", "credentials", "otp", "scope", "password_endpoint", "password_redirect", "password_disabled", "token", "client", "discovery", "access", "rate", "incomplete") else "network"})
-    except Exception:
-        send({"failure": "network"})
+        result = snapshot(identity, host=client.host, progress=reporter if detailed else None)
+        if detailed and result["error"] == "partial" and reporter.detail_error:
+            result["detailError"] = reporter.detail_error
+        send({"snapshot": result})
+    except Exception as exc:
+        send({"failure": failure_code(exc, detailed)})

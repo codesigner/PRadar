@@ -1,4 +1,4 @@
-"""OAuth and HTTPS transport. Only the parent app reads and writes Keychain."""
+"""OAuth and HTTPS transport. Only the parent app accesses the credential store."""
 import base64
 import hashlib
 import json
@@ -6,6 +6,8 @@ import re
 import os
 import subprocess
 import secrets
+import socket
+import ssl
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.error import HTTPError
@@ -13,6 +15,49 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 GITHUB = "github.com"
+USER_AGENT = "PRadar-Windows" if os.name == "nt" else "PRadar-macOS"
+
+# Only opt-in workers may add messages to the line-based protocol.
+detailed = False
+diagnose = None
+
+
+def classify(exc):
+    if isinstance(exc, HTTPError):
+        return http_error(exc.code)
+    if isinstance(exc, PermissionError):
+        return "auth"
+    if isinstance(exc, RuntimeError):
+        code = str(exc)
+        return code if code in {
+            "cli", "credentials", "otp", "scope", "password_endpoint", "password_redirect",
+            "password_disabled", "token", "client", "discovery", "access", "rate", "incomplete",
+            "auth", "network", "server", "cli_missing", "cli_identity", "cli_timeout", "cli_launch",
+            "cli_failed", "cli_auth", "timeout", "tls", "dns", "connection", "server_error",
+            "invalid_response", "not_found", "cache", "request",
+        } else "unexpected"
+    cause = getattr(exc, "reason", exc)
+    if isinstance(cause, (TimeoutError, subprocess.TimeoutExpired)):
+        return "timeout"
+    if isinstance(cause, ssl.SSLError):
+        return "tls"
+    if isinstance(cause, socket.gaierror):
+        return "dns"
+    if isinstance(exc, OSError):
+        return "connection"
+    if isinstance(exc, (ValueError, KeyError, TypeError)):
+        return "invalid_response"
+    return "unexpected"
+
+
+def http_error(code):
+    if 500 <= code < 600:
+        return "server_error"
+    return {401: "auth", 403: "access", 404: "not_found", 408: "timeout", 429: "rate"}.get(code, "request")
+
+
+def cli_failure(code):
+    return RuntimeError(code if detailed else "cli")
 
 
 def api_root(host):
@@ -37,7 +82,7 @@ SCOPES = "read:user read:organization read:repository read:issue"
 
 
 def request(url, form=None, token=None, *, personal=False):
-    headers = {"Accept": "application/json", "User-Agent": "PRadar-macOS"}
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
         headers["Authorization"] = ("token " if personal else "Bearer ") + token
     data = urlencode(form).encode() if form else None
@@ -46,6 +91,8 @@ def request(url, form=None, token=None, *, personal=False):
         with build_opener(BlockRedirect()).open(req, timeout=30) as response:
             return json.load(response), response.headers
     except HTTPError as e:
+        if diagnose:
+            diagnose({"diagnostic": http_error(e.code), "http": e.code})
         if form:
             try:
                 reason = json.load(e).get("error")
@@ -57,7 +104,27 @@ def request(url, form=None, token=None, *, personal=False):
             raise PermissionError("auth") from None
         if e.code == 429 or e.headers.get("X-RateLimit-Remaining") == "0":
             raise RuntimeError("rate") from None
-        raise RuntimeError("access" if e.code == 403 else "request") from None
+        raise RuntimeError(http_error(e.code) if detailed else "access" if e.code == 403 else "request") from None
+
+
+def windows_cli(tool, env):
+    if tool not in ("gt", "gh"):
+        raise RuntimeError("cli")
+    for key in ("USERPROFILE", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT", "TEMP", "TMP",
+                "HOMEDRIVE", "HOMEPATH", "USERNAME", "PROGRAMDATA"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    paths = [os.path.join(os.getenv("ProgramFiles", r"C:\Program Files"), "GitHub CLI"),
+             os.path.expanduser("~/go/bin"), os.path.expanduser("~/scoop/shims"),
+             os.path.join(env.get("LOCALAPPDATA", ""), "Microsoft/WinGet/Links")]
+    paths.extend(entry.strip('"') for entry in os.get_exec_path())
+    paths = [p for p in paths if re.match(r"^[a-zA-Z]:[\\/]", p)
+             and os.path.normcase(os.path.normpath(p)) != os.path.normcase(os.getcwd())]
+    for path in paths:
+        candidate = os.path.join(path, tool + ".exe")
+        if os.path.isfile(candidate):
+            return candidate, paths
+    raise cli_failure("cli_missing")
 
 
 def cli_run(tool, *args, timeout=30):
@@ -68,13 +135,23 @@ def cli_run(tool, *args, timeout=30):
     env = {k: os.environ[k] for k in ("HOME", "USER", "TMPDIR", "XDG_CONFIG_HOME",
            "GH_CONFIG_DIR", "GITEA_CLI_CONFIG_DIR", "HTTPS_PROXY", "NO_PROXY",
            "SSL_CERT_FILE") if k in os.environ}
+    cwd = "/"
+    flags = 0
+    if os.name == "nt":
+        tool, paths = windows_cli(tool, env)
+        cwd = env.get("SYSTEMROOT", "C:\\Windows")
+        flags = subprocess.CREATE_NO_WINDOW
     env.update(PATH=os.pathsep.join(paths), GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1",
                NO_COLOR="1", LC_ALL="C")
     try:
-        return subprocess.run([tool, *args], cwd="/", env=env, stdin=subprocess.DEVNULL,
+        return subprocess.run([tool, *args], cwd=cwd, env=env, creationflags=flags, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        raise RuntimeError("cli") from None
+    except subprocess.TimeoutExpired:
+        raise cli_failure("cli_timeout") from None
+    except FileNotFoundError:
+        raise cli_failure("cli_missing") from None
+    except OSError:
+        raise cli_failure("cli_launch") from None
 
 
 def discover(tool):
@@ -121,6 +198,34 @@ def cli_request(host, username, endpoint):
         if name.lower() in ("link", "x-total-count", "x-ratelimit-remaining"):
             fields[name.title()] = value.strip()
     if result.returncode:
+        if detailed:
+            # Inspect stderr locally. Never forward arbitrary text, paths, hosts or request bodies.
+            status = re.search(rb"(?im)^HTTP/[\d.]+\s+(\d{3})\b", headers)
+            if not status:
+                status = re.search(rb"\bHTTP (\d{3})\b", result.stderr)
+            code = int(status[1]) if status else 0
+            reason = result.stderr.lower()
+            if code == 429 or (code == 403 and fields.get("X-Ratelimit-Remaining") == "0"):
+                error = "rate"
+            elif code == 401:
+                error = "cli_auth"
+            elif code >= 400:
+                error = http_error(code)
+            elif any(s in reason for s in (b"timed out", b"deadline exceeded", b"timeout")):
+                error = "timeout"
+            elif b"x509:" in reason or b"tls:" in reason:
+                error = "tls"
+            elif b"no such host" in reason or b"getaddrinfo" in reason:
+                error = "dns"
+            elif any(s in reason for s in (b"connection refused", b"connection reset", b"network is unreachable")):
+                error = "connection"
+            elif b"not logged in" in reason or b"not authenticated" in reason:
+                error = "cli_auth"
+            else:
+                error = "cli_failed"
+            if diagnose:
+                diagnose({"diagnostic": error, "http": code, "exit": result.returncode})
+            raise RuntimeError(error)
         if b" 429" in headers or fields.get("X-Ratelimit-Remaining") == "0":
             raise RuntimeError("rate")
         if b" 403" in headers:
@@ -129,11 +234,47 @@ def cli_request(host, username, endpoint):
     return json.loads(body), fields
 
 
+def read_context(path, page):
+    # Only numeric PR identifiers and fixed operation names may reach logs.
+    match = re.fullmatch(r"repos/[^/]+/[^/]+/(?:issues|pulls)/([0-9]{1,10})(?:/.*)?", path)
+    suffix = path.rsplit("/", 1)[-1]
+    operation = suffix if suffix in {"teams", "search", "issues", "timeline", "comments", "reviews"} else "detail"
+    if path == "user":
+        operation = "account"
+    return dict(operation=operation, page=page, pr=int(match[1]) if match else 0)
+
+
 class Client:
-    def __init__(self, host, token, personal=False, *, cli_user=None):
+    def __init__(self, host, token, personal=False, *, cli_user=None, retry_timeouts=False):
+        self.retry_timeouts = retry_timeouts
         self.cli_user = cli_user
         self.personal = personal
         self.host, self.token = host, token
+
+    def _read_page(self, path, endpoint, page):
+        # Retry just the current GET page. Never replay an OAuth or token POST.
+        retries = 0
+        try:
+            while True:
+                try:
+                    if self.cli_user:
+                        return cli_request(self.host, self.cli_user, endpoint)
+                    return request(api_root(self.host) + endpoint, token=self.token, personal=self.personal)
+                except (RuntimeError, OSError, ValueError) as exc:
+                    code = classify(exc)
+                    retry = self.retry_timeouts and code in ("timeout", "cli_timeout") and retries < 2
+                    if diagnose:
+                        diagnose(dict(read_context(path, page), diagnostic=code, attempt=retries + 1,
+                                      retrying=retry))
+                    if not retry:
+                        raise
+                    retries += 1
+                    if diagnose:
+                        diagnose({"retry": retries})
+                    time.sleep(retries)
+        finally:
+            if retries and diagnose:
+                diagnose({"retry": 0})
 
     def get(self, path, **params):
         multiple = bool(params)
@@ -144,10 +285,7 @@ class Client:
             params["per_page" if self.host == GITHUB else "limit"] = size
         while True:
             endpoint = path + ("?" + urlencode(params) if params else "")
-            if self.cli_user:
-                data, headers = cli_request(self.host, self.cli_user, endpoint)
-            else:
-                data, headers = request(api_root(self.host) + endpoint, token=self.token, personal=self.personal)
+            data, headers = self._read_page(path, endpoint, params.get("page", 1))
             if not multiple:
                 return data
             if path == "search/issues":
@@ -203,7 +341,7 @@ def gitea_client_id(host):
     if host == GITHUB:
         raise RuntimeError("client")
     req = Request(f"https://{host}/.well-known/pradar.json",
-                  headers={"Accept": "application/json", "User-Agent": "PRadar-macOS"})
+                  headers={"Accept": "application/json", "User-Agent": USER_AGENT})
     try:
         with build_opener(BlockRedirect()).open(req, timeout=6) as response:
             raw = response.read(4097)
@@ -312,7 +450,7 @@ def password_login(host, credentials, next_code=None):
     email = identifier.isprintable() and re.fullmatch(r"[^@:/\\?#\s]+@[^@:/\\?#\s]+", identifier)
     if (host == GITHUB or not password or (otp and not re.fullmatch(r"[0-9]{6}", otp))):
         raise RuntimeError("credentials")
-    headers = {"Accept": "application/json", "User-Agent": "PRadar-macOS",
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT,
                "Authorization": "Basic " + base64.b64encode(f"{identifier}:{password}".encode()).decode()}
     if otp:
         headers["X-Gitea-OTP"] = otp
@@ -348,11 +486,11 @@ def authorize(config, send, next_code=None):
     if "cli_user" in auth:
         username = auth["cli_user"]
         if auth["host"] != host or not isinstance(username, str) or not username:
-            raise RuntimeError("cli")
-        client = Client(host, None, cli_user=username)
+            raise cli_failure("cli_identity")
+        client = Client(host, None, cli_user=username, retry_timeouts=config.get("progress") is True)
         user = client.get("user")
         if user["login"].casefold() != username.casefold() or (not login and auth["uid"] != user["id"]):
-            raise RuntimeError("cli")
+            raise cli_failure("cli_identity")
         if login:
             send({"session": dict(host=host, cli_user=username, uid=user["id"], username=user["login"])})
         return client, user
@@ -389,7 +527,8 @@ def authorize(config, send, next_code=None):
                        grant_type="refresh_token", refresh_token=auth["refresh_token"])), auth)
         auth.update({k: previous[k] for k in ("uid", "username") if k in previous})
         send({"session": auth})
-    client = Client(host, auth["access_token"], auth.get("personal", False))
+    client = Client(host, auth["access_token"], auth.get("personal", False),
+                    retry_timeouts=config.get("progress") is True)
     try:
         user = client.get("user")
     except PermissionError:

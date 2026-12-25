@@ -42,22 +42,23 @@ def inspect(get, feed, issue, me, teams, previous):
     return record
 
 
-def sync(get, feed, me, old):
+def sync(get, feed, me, old, progress=None):
     now = int(time.time())
-    teams = {t["id"]: t["name"] for t in get("user/teams", page=1)}
+    teams = {t["id"]: t["name"] for t in feed.step(progress, "teams", lambda: get("user/teams", page=1))}
     def search(q):
         return {p["html_url"]: p for p in get("search/issues", q="is:pr " + q, page=1)}
-    requested = search(f"is:open review-requested:{me}")
-    reviewed = search(f"is:open reviewed-by:{me}")
-    mentioned = search(f"is:open mentions:{me}")
+    requested = feed.step(progress, "requested", lambda: search(f"is:open review-requested:{me}"))
+    reviewed = feed.step(progress, "reviewed", lambda: search(f"is:open reviewed-by:{me}"))
+    mentioned = feed.step(progress, "mentions", lambda: search(f"is:open mentions:{me}"),
+                          total=2 if old.get("synced") else 1)
     if old.get("synced"):
         since = datetime.fromtimestamp(old["synced"] - 120, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        mentioned.update(search(f"is:closed mentions:{me} updated:>={since}"))
+        mentioned.update(feed.step(progress, "mentions", lambda: search(f"is:closed mentions:{me} updated:>={since}"),
+                                   index=1, total=2))
     current = {**reviewed, **requested, **mentioned}
     prs, failed = old.get("prs", {}).copy(), []
-    for url, prev in list(prs.items()):
-        if url in current or (prev["state"] != "open" and "approved_at" in prev):
-            continue
+    stale, active = feed.detail_batches(prs, current, progress)
+    for url, prev in stale:
         try:
             if prev["state"] == "open":
                 detail = get(f'repos/{prev["repo"]}/pulls/{prev["number"]}')
@@ -67,7 +68,7 @@ def sync(get, feed, me, old):
             prs[url] = feed.close_record(get, prev, me)
         except (RuntimeError, OSError):
             failed.append(url)
-    for url, issue in current.items():
+    for url, issue in active:
         prev = prs.get(url)
         signature = [3, issue["updated_at"], issue["state"], url in requested,
                      url in mentioned, sorted(teams)]

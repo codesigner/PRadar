@@ -7,3 +7,6 @@ __pycache__/
 *.p8
 *.mobileprovision
 *.key
+windows/bin/
+windows/obj/
+.vs/

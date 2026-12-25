@@ -3,6 +3,7 @@ import SwiftUI
 import Combine
 import AppKit
 import UserNotifications
+import OSLog
 
 func tr(_ key: String) -> String {
     NSLocalizedString(key, comment: "")
@@ -105,6 +106,7 @@ struct Snapshot: Decodable {
     let account, login, error: String
     let updated: Int
     var failedCount: Int? = nil
+    var detailError: String? = nil
     let items: [Event]
     let roster: [RosterPR]
 }
@@ -146,7 +148,33 @@ struct PendingNotice: Equatable {
     }
 }
 
+struct SyncProgress: Equatable {
+    let label: String
+    let done: Int
+    let total: Int
+    var text: String { total > 0 ? label + "  \(done)/\(total)" : label }
+    var fraction: Double? { total > 0 ? Double(done) / Double(total) : nil }
+    var percent: String { total > 0 ? "\(Int(Double(done) * 100 / Double(total)))%" : "" }
+
+    init(_ stage: String, done: Int = 0, total: Int = 0) {
+        switch stage {
+        case "teams": label = tr("Loading teams")
+        case "requested": label = tr("Finding review requests")
+        case "reviewed": label = tr("Finding reviewed PRs")
+        case "mentions": label = tr("Finding mentions")
+        case "details": label = tr("Checking PRs")
+        case "retrying": label = tr("Retrying") + "  \(done)/\(total)"
+        case "saving": label = tr("Saving results")
+        case "account": label = tr("Checking account")
+        default: label = tr("Syncing…")
+        }
+        self.total = stage == "details" ? max(0, total) : 0
+        self.done = min(max(0, done), self.total)
+    }
+}
+
 final class Inbox: ObservableObject {
+    private static let syncLog = Logger(subsystem: "app.pradar.mac", category: "sync")
     @Published var data: Snapshot?
     @Published var connected: [Forge] = [] {
         didSet { UserDefaults.standard.set(!connected.isEmpty, forKey: "hasAccounts") }
@@ -163,6 +191,14 @@ final class Inbox: ObservableObject {
     @Published var managing = false
     private var setup: GiteaSetup?
     @Published var workers: [Forge:Worker] = [:]
+    // A worker keeps its ID when sign-in resolves a platform to an account.
+    @Published private var stages: [(id: UUID, progress: SyncProgress)] = []
+    var syncProgress: SyncProgress { stages.last?.progress ?? SyncProgress("") }
+    private func report(_ progress: SyncProgress?, for worker: Worker) {
+        var next = stages.filter { $0.id != worker.id }
+        if let progress { next.append((worker.id, progress)) }
+        stages = next
+    }
     @Published var done = Set<String>()
     var snapshots: [Forge:Snapshot] = [:]
     let sessions: SessionCache
@@ -487,7 +523,10 @@ final class Inbox: ObservableObject {
     func cancel(_ forge: Forge) {
         if forge == .gitea { waitingForCode = false }
         if forge == .gitea { setup?.close(); setup = nil }
-        workers.removeValue(forKey: forge)?.stop()
+        if let worker = workers.removeValue(forKey: forge) {
+            report(nil, for: worker)
+            worker.stop()
+        }
         if authorizing == forge { authorizing = nil }
         codes[forge] = nil
     }
@@ -538,6 +577,7 @@ final class Inbox: ObservableObject {
         worker.credentials = credentials
         worker.personalToken = personalToken
         workers[f] = worker
+        report(SyncProgress("account"), for: worker)
         problems[f] = nil
         DispatchQueue.global(qos: .utility).async {
             do {
@@ -549,7 +589,7 @@ final class Inbox: ObservableObject {
                     }
                 }
             } catch {}
-            let reason = "network"
+            let reason = "worker"
             DispatchQueue.main.async {
                 guard let f = self.workers.first(where: { $0.value === worker })?.key else { return }
                 self.receive(["failure":reason], from:f)
@@ -557,6 +597,26 @@ final class Inbox: ObservableObject {
         }
     }
     func receive(_ message: [String:Any], from forge: Forge) {
+        // Intermediate frames must never complete or cancel a live sync.
+        if let code = message["diagnostic"] as? String {
+            if let op = message["operation"] as? String, let pr = message["pr"] as? Int, pr > 0,
+               ["timeline", "comments", "reviews", "detail"].contains(op) {
+                let attempt = message["attempt"] as? Int ?? 1
+                let page = message["page"] as? Int ?? 1
+                let reason = ["timeout", "cli_timeout", "access", "auth", "rate", "not_found",
+                              "server_error", "connection", "dns", "tls", "cli_auth", "invalid_response"]
+                    .contains(code) ? code : "request"
+                Self.syncLog.warning("pr=\(pr, privacy: .public) op=\(op, privacy: .public) page=\(page, privacy: .public) attempt=\(attempt, privacy: .public) code=\(reason, privacy: .public)")
+            }
+            return
+        }
+        if let stage = message["progress"] as? String {
+            if let worker = workers[forge] {
+                report(SyncProgress(stage, done: message["done"] as? Int ?? 0,
+                                    total: message["total"] as? Int ?? 0), for: worker)
+            }
+            return
+        }
         if forge == .gitea && authorizing == .gitea && message["next_otp"] as? Bool == true {
             waitingForCode = true
             present()
@@ -618,6 +678,23 @@ final class Inbox: ObservableObject {
     }
     func problem(_ code: String) -> String {
         switch code {
+        case "cli_missing": return tr("CLI not found. Install gh or gt and restart PRadar.")
+        case "cli_timeout": return tr("The CLI timed out. Retry when the connection is stable.")
+        case "cli_identity": return tr("The active CLI account changed. Switch back or reconnect.")
+        case "cli_auth": return tr("CLI authentication failed. Sign in again using gh or gt.")
+        case "timeout": return tr("Server response timed out. Retry later.")
+        case "tls": return tr("TLS connection failed. Check the server certificate.")
+        case "dns": return tr("Cannot resolve server name. Check DNS or VPN.")
+        case "connection": return tr("Connection failed. Check your network or VPN.")
+        case "server", "server_error": return tr("Server error (5xx). Retry later.")
+        case "not_found": return tr("Resource unavailable (404). Check the address and access.")
+        case "cache": return tr("Cannot read or save the local cache. Check disk space and file access.")
+        case "worker": return tr("Sync process failed. Check the bundled Python files.")
+        case "cli_launch": return tr("Could not start the CLI. Check its installation.")
+        case "cli_failed": return tr("CLI request failed. Try again later.")
+        case "invalid_response": return tr("Unexpected server response.")
+        case "request": return tr("API request failed. Try again later.")
+        case "unexpected": return tr("Sync failed. Try again later.")
         case "cli": return tr("Check the CLI account and permissions. If the account changed, sign out and reconnect.")
         case "otp": return tr("Gitea requires a valid two-factor code. Enter a fresh six-digit code.")
         case "scope": return tr("This Gitea instance rejected the requested read-only permissions. Try browser sign-in.")
@@ -661,7 +738,8 @@ final class Inbox: ObservableObject {
                                     return pr
                                 })
         if let failed = value.failedCount, failed > 0 {
-            problems[f] = String(format: tr("PRs that failed to load: %ld. Retrying automatically."), failed)
+            let summary = String(format: tr("PRs that failed to load: %ld. Retrying automatically."), failed)
+            problems[f] = summary + (value.detailError.map { " " + problem($0) } ?? "")
         } else {
             problems[f] = value.error.isEmpty ? nil : problem(value.error)
         }
@@ -1073,6 +1151,19 @@ class HoverArea: NSView {
     override func mouseExited(with event: NSEvent) { hover(false) }
 }
 
+struct SyncStatus: View {
+    let progress: SyncProgress
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(nsImage: BrandIcon.app).resizable().frame(width: 60, height: 60)
+            Text(progress.text).multilineTextAlignment(.center).monospacedDigit()
+            ProgressView(value: progress.fraction).progressViewStyle(.linear)
+                .accessibilityLabel(Text(progress.text))
+            if progress.total > 0 { Text(progress.percent).font(.callout).monospacedDigit() }
+        }.padding(.horizontal, 8).frame(maxWidth: 320)
+    }
+}
+
 struct Panel: View {
     @ObservedObject var inbox: Inbox
     let dismiss: () -> Void
@@ -1294,10 +1385,13 @@ struct Panel: View {
             Divider()
             if showingRoster ? inbox.visibleRoster.isEmpty : filtered.isEmpty {
                 VStack(spacing: 12) {
-                    if inbox.busy { ProgressView() }
-                    else if inbox.error.isEmpty { Image(nsImage: BrandIcon.app).resizable().frame(width: 60, height: 60) }
-                    else { Image(systemName: "wifi.exclamationmark").font(.largeTitle) }
-                    Text(inbox.busy ? tr("Syncing…") : !inbox.error.isEmpty ? tr("Waiting to retry") : showingRoster ? tr("No other PRs to review") : tab == 0 && !filteredQueue ? tr("You're all caught up") : tr("No matching events"))
+                    if inbox.busy {
+                        SyncStatus(progress: inbox.syncProgress)
+                    } else {
+                        if inbox.error.isEmpty { Image(nsImage: BrandIcon.app).resizable().frame(width: 60, height: 60) }
+                        else { Image(systemName: "wifi.exclamationmark").font(.largeTitle) }
+                        Text(!inbox.error.isEmpty ? tr("Waiting to retry") : showingRoster ? tr("No other PRs to review") : tab == 0 && !filteredQueue ? tr("You're all caught up") : tr("No matching events"))
+                    }
                 }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
@@ -1322,9 +1416,15 @@ struct Panel: View {
                 }
             }
             }
-            Divider()
+            if inbox.busy && !rows.isEmpty {
+                ProgressView(value: inbox.syncProgress.fraction).progressViewStyle(.linear)
+                    .accessibilityLabel(Text(inbox.syncProgress.text))
+            } else { Divider() }
             HStack {
-                if inbox.busy { ProgressView().controlSize(.small); Text(tr("Syncing…")) }
+                if inbox.busy {
+                    Text(inbox.syncProgress.text).monospacedDigit().truncationMode(.middle)
+                        .help(inbox.syncProgress.text)
+                }
                 else if let d = inbox.data, d.updated > 0 {
                     let date = Date(timeIntervalSince1970: Double(d.updated))
                     if inbox.iconsOnly { Text(date, style: .time).help(tr("Last sync") + " " + date.formatted()) }
