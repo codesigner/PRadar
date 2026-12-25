@@ -1,8 +1,8 @@
 #!/bin/bash
 # Generate a third-party tap from the exact signed image that will be uploaded.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+cd "$(dirname "$0")/../.."
+version=$(plutil -extract CFBundleShortVersionString raw macos/Info.plist)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 image="build/PRadar-$version-arm64.dmg"
 codesign --verify --strict "$image"

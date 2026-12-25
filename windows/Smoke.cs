@@ -92,6 +92,8 @@ partial class Shell
         try
         {
             DockChecks.Run();
+            // External focus changes must not collapse the test window mid-scenario.
+            dock.KeepOpen=()=>true;
             await Task.Delay(460);
             Assert(inbox.Count==2 && badge==2 && IsVisible,"Pending");
             Assert(new Options{WorkHours=true,From=21,Until=6}.Quiet(DateTime.Today.AddHours(14)),"Overnight hours");
@@ -145,7 +147,10 @@ partial class Shell
             accounts.Demo(samples);
             await Dispatcher.InvokeAsync(inbox.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             for (int i=0;i<50 && Keyboard.Modifiers!=ModifierKeys.None;i++) await Task.Delay(100);
-            Assert(inbox.Key(Key.Down) && inbox.Key(Key.Space),"Keyboard preview shortcuts");
+            Assert(inbox.Key(Key.Down),"Keyboard selection");
+            // Let BringIntoView and its ScrollChanged event finish before pressing Space.
+            await Dispatcher.InvokeAsync(inbox.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert(inbox.IsVisible && inbox.Key(Key.Space),"Keyboard preview shortcut");
             await Task.Delay(240);
             Assert(inbox.PreviewOpen,"Preview");
             inbox.Refresh();

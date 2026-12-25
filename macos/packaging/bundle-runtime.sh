@@ -1,7 +1,7 @@
 #!/bin/bash
 # Package the pinned arm64 interpreter without using a machine-local Python.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 export LC_ALL=C
 dest="${1:?Expected destination directory}"
 version=3.13.18

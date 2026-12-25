@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 export LC_ALL=C
 app="${1:-build/PRadar.app}"
 codesign --verify --deep --strict "$app"
@@ -31,7 +31,7 @@ wheel() {
 wheels=()
 wheel 48/9d/ced6d5b2d74d6b30e8afbb384fe7425e521ce963053a72984865aa6a326c/ds_store-1.3.4-py3-none-any.whl 6d8ae662921846c96b03c244a92aab19a5b4fb3d9cada118fc83cace9250f049
 wheel ef/5f/27dfff0e5ae012b4ddcf9db0357f64d51213b881dcef7d9acdedbf5ba42b/mac_alias-2.2.4-py3-none-any.whl c20f95f75d7f966dd8ea2f84c317d4ff4abee0db9cc8a13b454891c15aa04226
-swift packaging/background.swift "$work"
+swift macos/packaging/background.swift "$work"
 tiffutil -cathidpicheck "$work/background-1.tiff" "$work/background-2.tiff" -out "$work/background.tiff"
 hdiutil create -size 100m -fs HFS+ -volname PRadar "$work/rw.dmg"
 hdiutil attach -nobrowse -noautoopen -mountpoint "$mount" "$work/rw.dmg"
@@ -41,7 +41,7 @@ ln -s /Applications "$mount/Applications"
 cp "$work/background.tiff" "$mount/.background.tiff"
 cp "$app/Contents/Resources/PRadar.icns" "$mount/.VolumeIcon.icns"
 SetFile -a C "$mount"
-"$app/Contents/Resources/Runtime/bin/python3.13" -I -S -B packaging/layout.py "$mount" "${wheels[@]}"
+"$app/Contents/Resources/Runtime/bin/python3.13" -I -S -B macos/packaging/layout.py "$mount" "${wheels[@]}"
 hdiutil detach -quiet "$mount"
 attached=false
 hdiutil convert -quiet "$work/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$work/installer.dmg"

@@ -39,11 +39,11 @@ foreach ($package in $packages) {
 & "$dist\python\python.exe" -B -X utf8 -c "import feed, service, github_feed, ssl; print(feed.__file__, ssl.OPENSSL_VERSION)"
 if ($LASTEXITCODE) { throw "Bundled feed failed to load" }
 if (!$SkipTests) {
-    & "$dist\python\python.exe" -B -X utf8 -m unittest discover -s "$PWD" -p "test_*.py"
+    & "$dist\python\python.exe" -B -X utf8 -m unittest discover -s "$PWD/tests/shared" -p "test_*.py"
     if ($LASTEXITCODE) { throw "Python tests failed" }
-    & $Dotnet run --project tests\accounts\AccountTests.csproj
+    & $Dotnet run --project tests\windows\accounts\AccountTests.csproj
     if ($LASTEXITCODE) { throw "Offline account integration failed" }
-    & $Dotnet run --project tests\dock\DockTests.csproj
+    & $Dotnet run --project tests\windows\dock\DockTests.csproj
     if ($LASTEXITCODE) { throw "Native window tests failed" }
     foreach ($pair in ("zh-Hans,light","en,dark","zh-Hant,dark")) {
         $lang,$theme = $pair.Split(",")

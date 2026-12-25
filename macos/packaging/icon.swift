@@ -1,7 +1,7 @@
 import AppKit
 
 // Render every macOS icon representation from the same transparent master.
-let source = NSImage(contentsOfFile: "Resources/GitEye.png")!
+let source = NSImage(contentsOfFile: "shared/Resources/GitEye.png")!
 let destination = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
 for size in [16, 32, 128, 256, 512] {

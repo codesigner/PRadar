@@ -7,6 +7,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../windows/DockRoom.cs" Link="DockRoom.cs" />
+    <Compile Include="../../../windows/Docking/DockRoom.cs" Link="DockRoom.cs" />
   </ItemGroup>
 </Project>

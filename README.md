@@ -214,17 +214,17 @@ Install Xcode Command Line Tools on an Apple silicon Mac, then run these command
 open build/
 
 # Optional checks
-./test-package.sh
-./test-drawer.sh
-swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
+./tests/macos/test-package.sh
+./tests/macos/test-drawer.sh
+swiftc macos/Swipe.swift tests/macos/TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
 The first build downloads arm64 CPython 3.13.18 from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), verifies the pinned SHA-256 checksum, and caches the archive in `build/`. No preinstalled Python is required. The outputs are `build/PRadar.app` and a versioned disk image such as `build/PRadar-1.2.0-arm64.dmg`.
 
-`./package-dmg.sh` can repackage the built app. It uses the bundled interpreter and two checksum-pinned build tools, `ds_store` and `mac_alias`, to position Finder icons and the background. These tools stay in the build cache.
+`./macos/packaging/package-dmg.sh` can repackage the built app. It uses the bundled interpreter and two checksum-pinned build tools, `ds_store` and `mac_alias`, to position Finder icons and the background. These tools stay in the build cache.
 
-`./test-package.sh` mounts the DMG read-only, checks the Applications shortcut, copies the app into a temporary directory, unmounts the image, verifies signatures and dynamic dependencies, and runs the tests and sync worker with an empty home directory and no external tools on `PATH`. Add `--online` to test HTTPS and parsing against a public GitHub PR without signing in. The drawer test briefly opens a separate test window.
+`./tests/macos/test-package.sh` mounts the DMG read-only, checks the Applications shortcut, copies the app into a temporary directory, unmounts the image, verifies signatures and dynamic dependencies, and runs the tests and sync worker with an empty home directory and no external tools on `PATH`. Add `--online` to test HTTPS and parsing against a public GitHub PR without signing in. The drawer test briefly opens a separate test window.
 
 ### Distribution settings
 
@@ -247,7 +247,13 @@ For instances that restrict registration or customize the settings page, an admi
 
 ### Source and credits
 
-Swift handles the interface, gestures, notifications, and Keychain. [feed.py](./feed.py) handles syncing, events, and caching. [service.py](./service.py) handles authentication and HTTPS. [github_feed.py](./github_feed.py) adapts GitHub events.
+| Directory | Contents |
+| --- | --- |
+| [macos/](macos/) | SwiftUI and AppKit sidebar, gestures, Keychain, app metadata and DMG tooling |
+| [windows/](windows/) | C# and WPF sidebar, system tray, docking and installer |
+| [shared/worker/](shared/worker/) | [Sync and caching](shared/worker/feed.py), [authentication and requests](shared/worker/service.py) and [GitHub events](shared/worker/github_feed.py) for both clients |
+| [shared/Resources/](shared/Resources/) | Icons and interface strings in three languages |
+| [tests/](tests/) | Shared logic, cross-platform parity checks and native desktop tests |
 
 The bundled runtime installs no global packages. When updating Python, update the checksum and [license notices](./ThirdParty/Python) from `python/licenses` in the matching full archive. The build copies them into `Contents/Resources/Runtime/licenses`. Platform icons come from [Simple Icons](https://github.com/simple-icons/simple-icons).
 

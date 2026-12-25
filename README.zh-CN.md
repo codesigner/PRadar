@@ -214,17 +214,17 @@ PRadar 默认使用 AES-256-GCM 加密 GitHub 和 Gitea 的会话，macOS 钥匙
 open build/
 
 # 可选测试
-./test-package.sh
-./test-drawer.sh
-swiftc Swipe.swift TestSwipe.swift -o build/test-swipe
+./tests/macos/test-package.sh
+./tests/macos/test-drawer.sh
+swiftc macos/Swipe.swift tests/macos/TestSwipe.swift -o build/test-swipe
 build/test-swipe
 ```
 
 首次构建从 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 下载 arm64 CPython 3.13.18，校验固定的 SHA-256 后缓存到 build/。构建不依赖预装的 Python。构建后会生成 `build/PRadar.app` 和带版本号的磁盘映像，例如 `build/PRadar-1.2.0-arm64.dmg`。
 
-可运行 `./package-dmg.sh` 重新打包已构建的应用。脚本用内置解释器和经过校验的 `ds_store`、`mac_alias` 设置 Finder 图标位置和安装背景。这两个工具仅保存在构建缓存中。
+可运行 `./macos/packaging/package-dmg.sh` 重新打包已构建的应用。脚本用内置解释器和经过校验的 `ds_store`、`mac_alias` 设置 Finder 图标位置和安装背景。这两个工具仅保存在构建缓存中。
 
-`./test-package.sh` 以只读方式挂载 DMG，检查「应用程序」快捷方式，将应用复制到临时目录并卸载映像，再检查签名和动态库依赖，在空白用户目录和无外部命令的 PATH 下用内置解释器执行单元测试并启动同步程序。加上 `--online` 可匿名读取一个 GitHub 公开 PR，验证 HTTPS 和数据解析。抽屉测试会短暂打开独立测试窗口。
+`./tests/macos/test-package.sh` 以只读方式挂载 DMG，检查「应用程序」快捷方式，将应用复制到临时目录并卸载映像，再检查签名和动态库依赖，在空白用户目录和无外部命令的 PATH 下用内置解释器执行单元测试并启动同步程序。加上 `--online` 可匿名读取一个 GitHub 公开 PR，验证 HTTPS 和数据解析。抽屉测试会短暂打开独立测试窗口。
 
 ### 分发配置
 
@@ -247,7 +247,13 @@ PRadar 只提供一个安装包，无需手动填写 Client ID。首次配置使
 
 ### 源码与致谢
 
-Swift 代码负责界面、手势、通知和钥匙串。[feed.py](./feed.py) 负责同步、事件判断和缓存，[service.py](./service.py) 负责登录和 HTTPS 请求，[github_feed.py](./github_feed.py) 负责处理 GitHub 事件。
+| 目录 | 内容 |
+| --- | --- |
+| [macos/](macos/) | SwiftUI 和 AppKit 侧栏、手势、钥匙串、应用配置和 DMG 打包工具 |
+| [windows/](windows/) | C# 和 WPF 侧栏、托盘、窗口停靠和安装程序 |
+| [shared/worker/](shared/worker/) | 两端共用的 [同步与缓存](shared/worker/feed.py)、[账号授权与请求](shared/worker/service.py) 和 [GitHub 事件处理](shared/worker/github_feed.py) |
+| [shared/Resources/](shared/Resources/) | 图标和三种语言的界面文案 |
+| [tests/](tests/) | 共享逻辑、跨平台一致性及两个原生客户端的测试 |
 
 内置运行时不会安装全局软件包。更新 Python 时，请同步更新校验值，并从对应版本完整归档的 `python/licenses` 目录更新[许可文件](./ThirdParty/Python)。构建脚本会将其复制到 `Contents/Resources/Runtime/licenses`。平台图标来自 [Simple Icons](https://github.com/simple-icons/simple-icons)。
 

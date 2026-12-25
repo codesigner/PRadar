@@ -35,6 +35,10 @@ Run `PRadar-1.2.0-win-x64-Setup.exe` or extract the portable ZIP and run `PRadar
 - 数据位于 `%LOCALAPPDATA%\PRadar`。安装目录默认为 `%LOCALAPPDATA%\Programs\PRadar`。开机启动由当前用户的启动文件夹中的快捷方式控制。
 - 加上 `--demo --zh-Hans` 可预览示例数据，不连接真实账号，不注册快捷键、手势或系统通知，也不会移动其他应用窗口。演示中的外部链接指向示例地址。
 
+## Source layout
+
+`Accounts/` handles sign-in and sync, `Inbox/` owns the queues and PR previews, and `Docking/` handles window placement and gestures. The shell, project file and installer live beside this guide. The [worker](../shared/worker/) and [translations](../shared/Resources/) are shared with macOS.
+
 ## Build and verify
 
 Use an interactive Windows x64 session with PowerShell 7 and the .NET 10 SDK. Run from the repository root.
@@ -50,8 +54,8 @@ The script restores NuGet packages, verifies the SHA-256 hashes of the embedded 
 | `build/PRadar-1.2.0-win-x64/PRadar.exe` | Portable entry point. Distribute the entire directory. |
 | `build/PRadar-1.2.0-win-x64-Setup.exe` | Per-user installer |
 | `build/checks-*/` | WPF renders from each smoke test |
-| `tests/accounts/` | Fixture worker for the real process, vault and account management code |
-| `tests/dock/` | Two-process test of resizing, restoration and preserving manual changes |
+| `tests/windows/accounts/` | Fixture worker for the real process, vault and account management code |
+| `tests/windows/dock/` | Two-process test of resizing, restoration and preserving manual changes |
 
 The Windows shell starts the shared Python worker through redirected streams. A GitHub release is offered in Settings only if it has a higher three-part version and includes a Windows installer named `PRadar-X.Y.Z-win-x64-Setup.exe`. Updating requires user action.
 

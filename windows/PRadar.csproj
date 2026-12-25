@@ -18,8 +18,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
-    <Content Include="../Resources/**/*" Link="Resources/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../feed.py;../service.py;../github_feed.py;../LICENSE;PRadar.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../shared/Resources/**/*" Link="Resources/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../shared/worker/*.py;../LICENSE;PRadar.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../build/python/**/*" Link="python/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

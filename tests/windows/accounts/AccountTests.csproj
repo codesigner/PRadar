@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../windows/Accounts/*.cs;../../../windows/Ui.cs;../../../windows/SyncLog.cs" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <Content Include="../../../build/python/**/*" Link="python/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="worker.py" Link="feed.py" CopyToOutputDirectory="Always" />
+    <Content Include="../../../shared/Resources/GitEye.png" Link="Resources/GitEye.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../shared/Resources/**/Localizable.strings" Link="Resources/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Exercise a relocated release without any Python or command-line tools on PATH.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 mount="$tmp/volume"
 attached=false
@@ -11,7 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$tmp/Clean Mac" "$tmp/home"
-version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+version=$(plutil -extract CFBundleShortVersionString raw macos/Info.plist)
 if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then version="$version.0"; fi
 image="${PRADAR_DMG:-build/PRadar-$version-arm64.dmg}"
 codesign --verify --strict "$image"
